@@ -194,7 +194,8 @@ export class SplashComponent implements AfterViewInit, OnDestroy {
         g.style.transform = `translate(${fx - slotC.x}px, ${fy - slotC.y}px) scale(${((2 * r) / slot.width) * bounce()})`;
         g.style.opacity = `${clamp01(t / 0.12)}`;
         // le jet s'affine à mesure qu'on zoome, puis s'efface
-        for (const p of paths) p.style.strokeWidth = `${(parseFloat(p.getAttribute('stroke-width') ?? '0') || 0) / (s * s)}`;
+        for (const p of paths)
+          p.style.strokeWidth = `${(parseFloat(p.getAttribute('stroke-width') ?? '0') || 0) / (s * s)}`;
         flyLayer.style.opacity = `${1 - clamp01(t / 0.35)}`;
       }
       if (f < ZOOM_END) {
@@ -230,21 +231,33 @@ export class SplashComponent implements AfterViewInit, OnDestroy {
       const [left, right] = Array.from(g.parentElement!.querySelectorAll<HTMLElement>('.t'));
       for (const el of [left, right]) {
         track(
-          el.animate([{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], {
-            duration: 400,
-            easing: EASE_OUT,
-            fill: 'forwards',
-          }),
+          el.animate(
+            [
+              { opacity: 0, transform: 'scale(.96)' },
+              { opacity: 1, transform: 'none' },
+            ],
+            {
+              duration: 400,
+              easing: EASE_OUT,
+              fill: 'forwards',
+            },
+          ),
         );
       }
       const sub = g.closest('.logo')!.querySelector<HTMLElement>('.sub')!;
       const last = track(
-        sub.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
-          duration: 450,
-          delay: 150,
-          easing: EASE_OUT,
-          fill: 'forwards',
-        }),
+        sub.animate(
+          [
+            { opacity: 0, transform: 'translateY(6px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          {
+            duration: 450,
+            delay: 150,
+            easing: EASE_OUT,
+            fill: 'forwards',
+          },
+        ),
       );
       last.onfinish = () => (this.timer = setTimeout(() => this.finish(), HOLD_MS));
     };
