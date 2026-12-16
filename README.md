@@ -1,27 +1,43 @@
-# E-Golf_App
+# E-Golf App
 
-This project was generated with [Angular CLI](https://github.com/angular/angular-cli) version 11.2.1.
+- `Application/` : app mobile Ionic + Angular 17, empaquetée pour Android avec Capacitor.
+- `BackEnd/` : API Python (Flask), pour l'instant une seule route `GET /health`.
 
-## Development server
+## Prérequis
 
-Run `ng serve` for a dev server. Navigate to `http://localhost:4200/`. The app will automatically reload if you change any of the source files.
+- Node.js 20+ et npm
+- Android Studio (Android SDK 36 et son JDK 17+) pour l'APK
+- Python 3.12+ (ou Docker) pour le back-end
 
-## Code scaffolding
+## Application
 
-Run `ng generate component component-name` to generate a new component. You can also use `ng generate directive|pipe|service|class|guard|interface|enum|module`.
+```sh
+cd Application
+npm ci
+npm start                  # serveur de dev sur http://localhost:4200
+npm run build              # build web dans www/
+```
 
-## Build
+### Android
 
-Run `ng build` to build the project. The build artifacts will be stored in the `dist/` directory. Use the `--prod` flag for a production build.
+```sh
+cd Application
+npm run build
+npx cap sync android
+cd android
+./gradlew assembleDebug    # APK : app/build/outputs/apk/debug/
+```
 
-## Running unit tests
+Gradle a besoin de `JAVA_HOME` (JDK 17+) et du SDK Android : il le trouve via `ANDROID_HOME`, ou via `android/local.properties` (`sdk.dir=...`), généré par Android Studio et non versionné.
 
-Run `ng test` to execute the unit tests via [Karma](https://karma-runner.github.io).
+## Back-end
 
-## Running end-to-end tests
+```sh
+cd BackEnd
+python -m venv .venv
+.venv/Scripts/activate     # Windows ; sous Linux/macOS : source .venv/bin/activate
+pip install -r requirements.txt
+flask run --port 4000      # http://localhost:4000/health
+```
 
-Run `ng e2e` to execute the end-to-end tests via [Protractor](http://www.protractortest.org/).
-
-## Further help
-
-To get more help on the Angular CLI use `ng help` or go check out the [Angular CLI Overview and Command Reference](https://angular.io/cli) page.
+Ou avec Docker : `docker compose up --build`.
