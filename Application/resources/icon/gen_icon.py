@@ -24,24 +24,21 @@ def ellipse(cx, cy, rx, ry, deg):
             f"A{rx:.2f},{ry:.2f} {deg:.1f} 1,0 {cx-ex:.2f},{cy-ey:.2f}Z")
 
 
-# Alvéoles : grille hexagonale sur la sphère ; chacune = ombre en haut à gauche + reflet en bas à droite
+# Alvéoles : uniformes sur la sphère (Fibonacci, ~336), projetées vue de face : plus serrées et écrasées vers le bord.
+# Chacune = ombre en haut à gauche + reflet en bas à droite.
 shadows, lights = [], []
-step, row = 9, 9 * 0.866
-j, y = 0, -50.0
-while y <= 50:
-    x = -50 + (j % 2) * step / 2
-    while x <= 50:
-        d = math.hypot(x, y)
-        if d <= 49:
-            f = math.sqrt(1 - (d / 50) ** 2)
-            deg = math.degrees(math.atan2(y, x))
-            rx, ry = (3.2 * f + 0.4) * K, 3.2 * K
-            cx, cy = C + x * K, C + y * K
-            shadows.append((ellipse(cx - 0.18, cy - 0.18, rx, ry, deg), 0.10 + 0.10 * f))
-            lights.append((ellipse(cx + 0.22, cy + 0.22, rx * 0.7, ry * 0.7, deg), 0.35 * f))
-        x += step
-    y += row
-    j += 1
+N, golden = 336, math.pi * (3 - math.sqrt(5))
+for i in range(N):
+    z = 1 - (2 * i + 1) / N
+    if z < 0.04:
+        continue
+    r = math.sqrt(1 - z * z)
+    x, y = 50 * r * math.cos(i * golden), 50 * r * math.sin(i * golden)
+    deg = math.degrees(math.atan2(y, x))
+    rx, ry = (3.6 * z + 0.2) * K, 3.6 * K
+    cx, cy = C + x * K, C + y * K
+    shadows.append((ellipse(cx - 0.18, cy - 0.18, rx, ry, deg), 0.08 + 0.12 * z))
+    lights.append((ellipse(cx + 0.22, cy + 0.22, rx * 0.7, ry * 0.7, deg), 0.35 * z))
 
 ball = outline(C, C, R)
 bar_w = 8 * K

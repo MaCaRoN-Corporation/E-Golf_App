@@ -20,25 +20,28 @@ const BOUNCE_MS = 700;
 /** Temps pendant lequel le logo reste affiché avant de laisser place à l'app. */
 const HOLD_MS = 900;
 
-/** Alvéoles de la balle : grille hexagonale sur une sphère, écrasées vers le bord (viewBox 0 0 100 100). */
+/**
+ * Alvéoles de la balle : réparties uniformément sur la sphère (spirale de Fibonacci, ~336 comme une vraie balle),
+ * puis projetées vue de face. Vers le bord elles se resserrent et s'écrasent, comme en vrai (viewBox 0 0 100 100).
+ */
 const DIMPLES = (() => {
   const out: { cx: number; cy: number; rx: number; transform: string; opacity: number }[] = [];
-  const step = 9;
-  const row = step * 0.866;
-  for (let j = 0, y = -50; y <= 50; j++, y += row) {
-    for (let x = -50 + ((j % 2) * step) / 2; x <= 50; x += step) {
-      const d = Math.hypot(x, y);
-      if (d > 49) continue;
-      const k = Math.sqrt(1 - (d / 50) ** 2);
-      const a = (Math.atan2(y, x) * 180) / Math.PI;
-      out.push({
-        cx: 50 + x,
-        cy: 50 + y,
-        rx: 3.2 * k + 0.4,
-        transform: `rotate(${a} ${50 + x} ${50 + y})`,
-        opacity: 0.35 + 0.4 * k,
-      });
-    }
+  const n = 336;
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const z = 1 - (2 * i + 1) / n; // vers l'observateur
+    if (z < 0.04) continue; // face cachée
+    const r = Math.sqrt(1 - z * z);
+    const x = 50 * r * Math.cos(i * golden);
+    const y = 50 * r * Math.sin(i * golden);
+    const a = (Math.atan2(y, x) * 180) / Math.PI;
+    out.push({
+      cx: 50 + x,
+      cy: 50 + y,
+      rx: 3.6 * z + 0.2, // écrasée dans le sens du rayon
+      transform: `rotate(${a} ${50 + x} ${50 + y})`,
+      opacity: 0.3 + 0.45 * z,
+    });
   }
   return out;
 })();
