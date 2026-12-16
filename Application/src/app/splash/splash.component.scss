@@ -1,0 +1,111 @@
+:host {
+  --bg: #fff;
+  --ink: #1d1d1f;
+  --muted: #86868b;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+  background: var(--bg);
+  transition: opacity 300ms cubic-bezier(0.23, 1, 0.32, 1);
+  font-family: -apple-system, 'SF Pro Display', 'Helvetica Neue', Inter, system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host {
+    --bg: #000;
+    --ink: #f5f5f7;
+    --muted: #8e8e93;
+  }
+  .bar {
+    stroke: #000; // trait noir sur la balle blanche
+  }
+}
+
+:host(.leaving) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transform-origin: 0 0; // pas de will-change : sinon le zoom agrandit une image figée et floute
+}
+
+.anim {
+  width: min(86vw, 86vh);
+  aspect-ratio: 1;
+}
+
+.logo {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding-bottom: 8%;
+  pointer-events: none;
+}
+
+.word {
+  display: flex;
+  align-items: center;
+  font-size: 56px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1;
+}
+
+.t,
+.sub,
+.g {
+  opacity: 0;
+}
+
+// La vraie balle : sa silhouette fait le G, avec un seul trait du centre vers la droite
+.g {
+  width: 44px;
+  height: 44px;
+  margin: 0 1px 0 3px;
+  overflow: visible;
+  transform-origin: 50% 50%;
+}
+
+.bar {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.sub {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.5em;
+  padding-left: 0.5em;
+  color: var(--muted);
+}
+
+// Mouvement réduit (ou pas d'animation possible) : le logo s'affiche directement
+:host(.static) {
+  .stage {
+    visibility: hidden;
+  }
+  .t,
+  .sub,
+  .g {
+    opacity: 1;
+    transition: opacity 400ms 150ms;
+  }
+  .bar {
+    stroke-dashoffset: 0;
+  }
+}

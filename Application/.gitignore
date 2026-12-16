@@ -57,6 +57,8 @@ yarn-error.log
 /.angular
 /.angular/cache
 .sass-cache/
+/.nx
+/.nx/cache
 /connect.lock
 /coverage
 /libpeerconnection.log
@@ -67,7 +69,8 @@ testem.log
 .DS_Store
 Thumbs.db
 
-/SDK
-/Releases
-/.vscode
-/android/app/version.properties.txt
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

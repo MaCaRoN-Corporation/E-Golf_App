@@ -1,0 +1,38 @@
+<div class="stage" #stage aria-hidden="true"><div class="anim" #anim></div></div>
+<div class="logo" role="img" aria-label="E-Golf App">
+  <div class="word" aria-hidden="true">
+    <span class="t">E-</span>
+    <svg class="g" #g viewBox="0 0 100 100">
+      <defs>
+        <radialGradient id="splash-shade" cx="38%" cy="32%" r="75%">
+          <stop offset="0" stop-color="#ffffff" />
+          <stop offset=".55" stop-color="#f1f1f1" />
+          <stop offset=".85" stop-color="#d4d4d4" />
+          <stop offset="1" stop-color="#b9b9b9" />
+        </radialGradient>
+        <radialGradient id="splash-dimple" cx="60%" cy="65%" r="70%">
+          <stop offset="0" stop-color="#fff" stop-opacity=".9" />
+          <stop offset="1" stop-color="#9a9a9a" stop-opacity=".55" />
+        </radialGradient>
+        <clipPath id="splash-clip"><circle cx="50" cy="50" r="50" /></clipPath>
+      </defs>
+      <circle cx="50" cy="50" r="50" fill="url(#splash-shade)" />
+      <g clip-path="url(#splash-clip)">
+        @for (d of dimples; track $index) {
+          <ellipse
+            [attr.cx]="d.cx"
+            [attr.cy]="d.cy"
+            [attr.rx]="d.rx"
+            ry="3.2"
+            [attr.transform]="d.transform"
+            [attr.opacity]="d.opacity"
+            fill="url(#splash-dimple)"
+          />
+        }
+      </g>
+      <path class="bar" #bar pathLength="1" d="M50 50 H100" />
+    </svg>
+    <span class="t">olf</span>
+  </div>
+  <p class="sub">APP</p>
+</div>

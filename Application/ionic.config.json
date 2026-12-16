@@ -1,8 +1,7 @@
 {
-  "name": "E-Golf App",
+  "name": "egolf",
   "integrations": {
     "capacitor": {}
   },
-  "type": "angular",
-  "id": "386aba68"
+  "type": "angular-standalone"
 }

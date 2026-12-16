@@ -1,13 +1,13 @@
 # E-Golf App
 
-- `Application/` : app mobile Ionic + Angular 17, empaquetée pour Android avec Capacitor.
+- `Application/` : app mobile Ionic 9 + Angular 22, empaquetée pour Android avec Capacitor.
 - `BackEnd/` : API Python (Flask), pour l'instant une seule route `GET /health`.
 
 ## Prérequis
 
-- Node.js 20+ et npm
-- Android Studio (Android SDK 36 et son JDK 17+) pour l'APK
-- Python 3.12+ (ou Docker) pour le back-end
+- Node.js 24.15+ (ou 26) et npm
+- Android Studio (Android SDK 37, JDK 21+) pour l'APK
+- Python 3.15+ (ou Docker) pour le back-end
 
 ## Application
 
@@ -28,7 +28,7 @@ cd android
 ./gradlew assembleDebug    # APK : app/build/outputs/apk/debug/
 ```
 
-Gradle a besoin de `JAVA_HOME` (JDK 17+) et du SDK Android : il le trouve via `ANDROID_HOME`, ou via `android/local.properties` (`sdk.dir=...`), généré par Android Studio et non versionné.
+Gradle a besoin de `JAVA_HOME` (JDK 21+) et du SDK Android : il le trouve via `ANDROID_HOME`, ou via `android/local.properties` (`sdk.dir=...`), généré par Android Studio et non versionné.
 
 ## Back-end
 
