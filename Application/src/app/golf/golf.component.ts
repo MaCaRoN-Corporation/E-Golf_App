@@ -1,5 +1,5 @@
 import type { ElementRef } from '@angular/core';
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, viewChild } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, effect, input, signal, viewChild } from '@angular/core';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { CapacitorCalendar } from '@ebarooni/capacitor-calendar';
@@ -129,7 +129,7 @@ export class GolfComponent {
   private readonly resaSheet = viewChild<ElementRef<Sheet>>('resaSheet');
   private readonly matesSheet = viewChild<ElementRef<Sheet>>('matesSheet');
   private readonly addSheet = viewChild<ElementRef<Sheet>>('addSheet');
-  private readonly visSeg = viewChild<ElementRef<HTMLElement & { api?: { select(v: string): void } }>>('visSeg');
+  private readonly visSeg = viewChild<ElementRef<HTMLElement & { api?: { setValue(v: string): void } }>>('visSeg');
   private searchTimer?: ReturnType<typeof setTimeout>;
   private rmTimer?: ReturnType<typeof setTimeout>;
   private lastLoad = 0;
@@ -186,6 +186,23 @@ export class GolfComponent {
     return d <= 90 ? d : null;
   });
 
+  /** Faux tant que le splash est à l'écran : l'empreinte n'est demandée qu'après. */
+  readonly ready = input(true);
+  private readonly splashGone = new Promise<void>((done) => {
+    const watch = effect(() => {
+      if (!this.ready()) return;
+      done();
+      watch.destroy();
+    });
+  });
+
+  /** « Qui voit mon profil » : default-value arrive après la création du contrôle, qui l'ignore ; on sélectionne nous-mêmes. */
+  private readonly syncVis = effect(() => {
+    const v = this.account()?.visibility;
+    const el = this.visSeg()?.nativeElement;
+    if (v && el) setTimeout(() => el.api?.setValue(v));
+  });
+
   constructor() {
     void this.boot();
     void App.addListener('resume', () => {
@@ -201,7 +218,13 @@ export class GolfComponent {
     this.state.set('boot');
     this.bioCan.set(await Bio.available());
     this.bioOn.set(this.bioCan() && (await Bio.saved()));
-    if (this.bioOn()) return this.unlock();
+    if (this.bioOn()) {
+      // Écran « Bon retour » d'abord, puis la fenêtre d'empreinte d'Android, une fois le splash fini ou passé
+      this.state.set('unlock');
+      await this.splashGone;
+      await new Promise((r) => setTimeout(r, 400));
+      return this.unlock();
+    }
     try {
       if (await Site.isLoggedIn()) await this.enter();
       else this.state.set('login');
@@ -698,7 +721,7 @@ export class GolfComponent {
     const v = this.value(e) as '0' | '1' | '2';
     const was = this.account()?.visibility ?? '0';
     if (v === was) return;
-    if (!(await this.write(() => Site.setVisibility(v)))) this.visSeg()?.nativeElement.api?.select(was);
+    if (!(await this.write(() => Site.setVisibility(v)))) this.visSeg()?.nativeElement.api?.setValue(was);
   }
   /** Retirer : un premier appui arme le bouton (« Confirmer »), le second retire. */
   protected async removeMate(name: string): Promise<void> {
@@ -727,6 +750,17 @@ export class GolfComponent {
         if (!this.lost(err)) this.profErr.set(`${errText(err)}.`);
       }
     }, 300);
+  }
+  protected async addLicensee(e: Event): Promise<void> {
+    e.preventDefault();
+    const f = e.target as HTMLFormElement;
+    const nom = (f.elements.namedItem('nom') as HTMLInputElement).value;
+    const licence = (f.elements.namedItem('licence') as HTMLInputElement).value;
+    if (!nom.trim() || !licence.trim()) return this.profErr.set('Renseigne le nom et le numéro de licence.');
+    if (await this.write(() => Site.addLicensee(nom, licence))) {
+      f.reset();
+      this.addSheet()?.nativeElement.api.close();
+    }
   }
   protected async addMate(m: Member): Promise<void> {
     if (await this.write(() => Site.addFriend(m))) this.members.update((l) => l?.filter((x) => x.id !== m.id) ?? null);

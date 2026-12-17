@@ -335,6 +335,18 @@ export const Site = {
     if (!a.friends.some((f) => sameName(f, m.name))) throw new Error("Le site n'a pas ajouté ce partenaire");
     return a;
   },
+  /**
+   * Licencié FFGolf d'un autre club (non abonné) : formulaire « Rechercher » de « Mon compte ».
+   * Le site cherche la licence et l'ajoute aux amis s'il la trouve ; on juge sur la liste d'amis.
+   */
+  async addLicensee(nom: string, licence: string): Promise<Account> {
+    const before = (await Site.account()).friends;
+    await request('clients_ajout.php', latin1Form({ nom: nom.trim(), licence: licence.replace(/\s/g, '') }));
+    const a = await Site.account();
+    if (!a.friends.some((f) => !before.some((b) => sameName(b, f))))
+      throw new Error('Licence introuvable : vérifie le nom de famille et le numéro');
+    return a;
+  },
   async removeFriend(name: string, td: string): Promise<Account> {
     if (!/^\w+$/.test(td)) throw new Error('Partenaire inconnu');
     await page(`clients_amis-del.php?td=${td}`).catch((e: unknown) => {

@@ -652,6 +652,19 @@
       <p class="hint">
         Tape le début du nom de famille : le site ne cherche pas par prénom. Abonnés du club seulement.
       </p>
+      <details class="lic">
+        <summary>Licencié d'un autre club ?</summary>
+        <form (submit)="addLicensee($event)">
+          <label class="field"
+            ><span>Nom de famille (comme sur la licence)</span><input name="nom" required autocomplete="off"
+          /></label>
+          <label class="field"
+            ><span>N° de licence FFGolf</span><input name="licence" required inputmode="numeric" autocomplete="off"
+          /></label>
+          <p class="err" role="alert">{{ profErr() }}</p>
+          <button class="cta" type="submit" [disabled]="saving()">{{ saving() ? 'Recherche…' : 'Rechercher' }}</button>
+        </form>
+      </details>
     </ui-drawer-content>
   </ui-drawer>
 }

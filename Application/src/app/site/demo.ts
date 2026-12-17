@@ -164,6 +164,13 @@ export async function demoRequest(path: string, body?: string): Promise<string> 
     if (!friends.includes(n)) friends.push(n);
     return accountPage();
   }
+  if (path.startsWith('clients_ajout.php')) {
+    const f = new URLSearchParams(body ?? '');
+    // démo : la licence 1234567 existe, au nom de GARNIER Julie (fictif)
+    if (f.get('licence') === '1234567' && /^garnier$/i.test(f.get('nom') ?? '') && !friends.includes('GARNIER Julie'))
+      friends.push('GARNIER Julie');
+    return accountPage();
+  }
   const del = path.match(/clients_amis-del\.php\?td=d(\d+)/);
   if (del) {
     friends = friends.filter((f) => f !== all[+del[1]]);
