@@ -129,6 +129,14 @@ export class GolfComponent {
     return out.filter((m) => this.when(m) > soon).sort((a, b) => a.jl - b.jl || a.time.localeCompare(b.time));
   });
   protected readonly next = computed(() => this.mine()[0] ?? null);
+  /** Heure courante, rafraîchie toutes les 30 s, pour le compte à rebours. */
+  private readonly now = signal(Date.now());
+  /** Compte à rebours du prochain départ, seulement dans les 3 dernières heures. */
+  protected readonly countdown = computed(() => {
+    const n = this.next();
+    const min = n ? Math.ceil((this.when(n).getTime() - this.now()) / 60000) : 0;
+    return min > 0 && min <= 180 ? { h: Math.floor(min / 60), m: min % 60 } : null;
+  });
 
   protected readonly slots = computed(() => this.grids().get(`${this.course()}-${this.teeDay()}`));
   protected readonly shown = computed(() => (this.slots() ?? []).filter((s) => 4 - s.taken >= this.need()));
@@ -144,9 +152,11 @@ export class GolfComponent {
   constructor() {
     void this.boot();
     void App.addListener('resume', () => {
+      this.now.set(Date.now());
       if (this.state() === 'app' && Date.now() - this.lastLoad > 5 * 60000) void this.load();
     }).catch(() => undefined);
     void App.addListener('backButton', () => this.back()).catch(() => undefined);
+    setInterval(() => this.now.set(Date.now()), 30000);
   }
 
   // ---------- Accès ----------
@@ -385,6 +395,9 @@ export class GolfComponent {
     const free = 4 - s.taken;
     const m = s.players.filter((p) => this.isMate(p.name)).map((p) => firstName(p.name));
     return `${s.time}, ${free} place${free > 1 ? 's libres' : ' libre'}${m.length ? `, avec ${andJoin(m)}` : ''}. Voir les inscrits.`;
+  }
+  protected pad(n: number): string {
+    return String(n).padStart(2, '0');
   }
   protected plural(n: number, w: string): string {
     return `${n} ${w}${n > 1 ? 's' : ''}`;

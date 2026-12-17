@@ -177,11 +177,29 @@
             </p>
           }
           @if (next(); as n) {
-            <p class="kicker">Prochain départ · {{ dayLabel(n.jl) }}</p>
-            <span class="time num">{{ n.time }}</span>
-            <span class="meta"
-              ><b>{{ n.course }}</b> · {{ withText(n) }}</span
-            >
+            @if (countdown(); as c) {
+              <!-- Moins de 3 h avant : le temps qui reste en grand, l'heure exacte reste lisible dessous -->
+              <p class="kicker">Prochain départ · dans</p>
+              <span
+                class="time num cd"
+                [attr.aria-label]="'Dans ' + (c.h ? c.h + ' heure' + (c.h > 1 ? 's ' : ' ') : '') + c.m + ' minutes'"
+              >
+                @if (c.h) {
+                  {{ c.h }}<small>h</small>{{ pad(c.m) }}
+                } @else {
+                  {{ c.m }}<small>min</small>
+                }
+              </span>
+              <span class="meta"
+                ><b>{{ n.time }}</b> · {{ n.course }} · {{ withText(n) }}</span
+              >
+            } @else {
+              <p class="kicker">Prochain départ · {{ dayLabel(n.jl) }}</p>
+              <span class="time num">{{ n.time }}</span>
+              <span class="meta"
+                ><b>{{ n.course }}</b> · {{ withText(n) }}</span
+              >
+            }
           } @else {
             <p class="kicker">{{ grids().size ? 'Aucun départ prévu' : 'Lecture de la grille…' }}</p>
             <span class="time num">—</span>
