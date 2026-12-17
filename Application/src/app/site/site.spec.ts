@@ -1,0 +1,65 @@
+import { accountPage, planningPage } from './demo';
+import { isLoggedIn, latin1Form, parseAccount, parsePlanning, sameName, tidyName } from './site';
+
+// Balisage copié des vraies pages du site (17/12/2026), noms fictifs.
+const ROW = (time: string, label: string, red: number) =>
+  `<tr class="tranche " id="-" onclick="document.location.href='index.php?aff=planning-ajout&amp;d=2026-12-20&amp;h=${time}:00&amp;p=1&amp;c=1';"><td><table class="table table-condensed"><tbody><tr><td class="horaire" align="l" style="vertical-align: middle">${time}</td><td align="left" style="vertical-align: middle"><span class="d-inline d-sm-none">du 1</span><span class="d-none d-sm-inline">${label}</span></td><td class="horaire " style="vertical-align: middle">${Array.from({ length: 4 }, (_, k) => `<i class="fa fa-user ${k < red ? 'bonhommesrouges' : 'bonhommes'}"></i>`).join('')}</td></tr></tbody></table></td></tr>`;
+
+describe('site', () => {
+  it('reconnaît une page connectée', () => {
+    expect(isLoggedIn("<a href='logout-2.php'>")).toBe(true);
+    expect(isLoggedIn("<form action='login-membres.php'>")).toBe(false);
+  });
+
+  it('lit la grille des départs', () => {
+    const html = `<table>${[
+      ROW('08:50', 'Départ du 1 - Indisponible', 4),
+      ROW('08:58', 'Départ du 1', 0),
+      ROW('09:06', 'Départ du 1  -  Joueurs : ROCHER Sarah (54.0), LEMOINE Jean-Paul (34.0)', 2),
+      ROW('09:14', 'Départ du 1  -  Joueurs : COLIN Anne (PRO)', 1),
+    ].join('')}</table>`;
+    const s = parsePlanning(html);
+    expect(s.map((x) => [x.time, x.taken])).toEqual([
+      ['08:50', 4],
+      ['08:58', 0],
+      ['09:06', 2],
+      ['09:14', 1],
+    ]);
+    expect(s[2].players).toEqual([
+      { name: 'Rocher Sarah', idx: '54.0' },
+      { name: 'Lemoine Jean-Paul', idx: '34.0' },
+    ]);
+    expect(s[3].players[0].idx).toBe('PRO');
+  });
+
+  it('lit « Mon compte »', () => {
+    const a = parseAccount(accountPage());
+    expect(a.full).toBe('Martin Yoann');
+    expect(a.first).toBe('Yoann');
+    expect(a.status).toBe('Membre Plein Temps Individuel');
+    expect(a.validity).toEqual(new Date(2027, 2, 1));
+    expect(a.wallet).toBe('12,00');
+    expect(a.carnets).toBe('10 x Entrainement Hiver 10 séances');
+    expect(a.friends[0]).toBe('Bernard Léa');
+    expect(a.friends.length).toBe(5);
+    expect(a.visibility).toBe('0');
+  });
+
+  it('retrouve mon nom dans une grille, quel que soit son rang', () => {
+    const mine = Array.from({ length: 10 }, (_, jl) => parsePlanning(planningPage(1, jl)))
+      .flat()
+      .filter((s) => s.players.some((p) => sameName(p.name, 'Martin Yoann')));
+    expect(mine.length).toBeGreaterThan(0);
+  });
+
+  it('compare et range les noms', () => {
+    expect(tidyName('REBOH Jean-phillipe')).toBe('Reboh Jean-Phillipe');
+    expect(sameName('Lefèvre Léa', 'LEFEVRE Lea')).toBe(true);
+    expect(sameName('Martin Yoann', 'Yoann MARTIN')).toBe(true);
+    expect(sameName('', '')).toBe(false);
+  });
+
+  it('encode le formulaire de connexion en ISO-8859-1', () => {
+    expect(latin1Form({ nom: 'Lefèvre', passwd: 'a&b c' })).toBe('nom=Lef%E8vre&passwd=a%26b%20c');
+  });
+});

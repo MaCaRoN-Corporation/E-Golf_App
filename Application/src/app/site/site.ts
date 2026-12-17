@@ -1,0 +1,191 @@
+import { Capacitor, CapacitorCookies, CapacitorHttp } from '@capacitor/core';
+
+/**
+ * Accès au site de réservation du club (NetGolf, PHP, pages en ISO-8859-1, session par cookie).
+ * Seules des lectures vérifiées le 17/12/2026 sont branchées : connexion, grille des départs, « Mon compte ».
+ * Les requêtes passent par le HTTP natif de Capacitor : la WebView ne peut pas appeler le site (CORS),
+ * et le cookie de session reste dans le magasin de cookies d'Android, entre deux lancements.
+ */
+export const SITE = 'https://lefort.reservations-golf.fr/';
+
+/** Le site a oublié la session : il renvoie sa page d'accueil publique au lieu de la page demandée. */
+export class SessionLost extends Error {}
+
+export interface Player {
+  /** « Nom Prénom », comme sur le site mais sans les majuscules criardes. */
+  name: string;
+  /** Index affiché par le site (« 34.0 »), ou « PRO ». */
+  idx: string;
+}
+export interface Slot {
+  time: string;
+  /** Places prises sur 4. */
+  taken: number;
+  players: Player[];
+}
+export interface Account {
+  first: string;
+  full: string;
+  status: string;
+  validity: Date | null;
+  wallet: string;
+  carnets: string;
+  friends: string[];
+  /** liste_rouge du site : 1 = personne, 2 = mes amis, 0 = tout le monde. */
+  visibility: '0' | '1' | '2' | null;
+}
+
+/** Parcours du site : p=1 « 9 trous », p=2 « FootGolf ». */
+export const COURSES = [
+  { p: 1, name: '9 trous' },
+  { p: 2, name: 'FootGolf' },
+] as const;
+/** Le site ouvre la grille sur 10 jours (jl = 0 à 9). */
+export const DAYS = 10;
+
+// ---------- Lecture du HTML (fonctions pures, testées sur des pages réelles anonymisées) ----------
+
+const doc = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+export const isLoggedIn = (html: string): boolean => html.includes('logout-2.php');
+
+/** « REBOH Jean-Phillipe » → « Reboh Jean-Phillipe » : on garde l'ordre Nom Prénom du site. */
+export function tidyName(raw: string): string {
+  return clean(raw)
+    .split(' ')
+    .map((w) => (w.length > 1 && w === w.toUpperCase() ? w[0] + w.slice(1).toLowerCase() : w))
+    .join(' ')
+    .replace(/([-'])(\p{Ll})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
+}
+
+/** Prénom d'un « Nom Prénom » (pour les phrases et les balles). */
+export const firstName = (full: string): string => full.split(' ').slice(1).join(' ') || full;
+
+export function parsePlanning(html: string): Slot[] {
+  return [...doc(html).querySelectorAll('tr.tranche')].map((tr) => {
+    const time = clean(tr.querySelector('td.horaire')?.textContent).slice(0, 5);
+    const label = clean(tr.querySelector('.d-sm-inline')?.textContent);
+    const list = label.split('Joueurs :')[1] ?? '';
+    const players = list
+      .split(/,(?![^(]*\))/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => {
+        const m = p.match(/^(.*?)\s*\(([^)]*)\)$/);
+        return { name: tidyName(m ? m[1] : p), idx: m ? m[2] : '' };
+      });
+    const taken = label.includes('Indisponible') ? 4 : tr.querySelectorAll('i.bonhommesrouges').length;
+    return { time, taken: Math.min(4, Math.max(taken, players.length)), players };
+  });
+}
+
+export function parseAccount(html: string): Account {
+  const d = doc(html);
+  const text = clean(d.body.textContent);
+  const after = (label: RegExp) => clean(text.match(label)?.[1]);
+  const nameCell = [...d.querySelectorAll('td')].find((td) => clean(td.textContent) === 'Nom');
+  // Le site écrit « Prénom NOM » dans cette case.
+  const parts = clean(nameCell?.nextElementSibling?.textContent).split(' ').filter(Boolean);
+  const last = parts.filter((w) => w.length > 1 && w === w.toUpperCase());
+  const firsts = parts.filter((w) => !last.includes(w));
+  const full = tidyName([...last, ...firsts].join(' '));
+  const v = after(/Date de validit\S* : (\d{2}\/\d{2}\/\d{4})/);
+  const [dd, mm, yy] = v.split('/').map(Number);
+  const checked = d.querySelector<HTMLInputElement>('input[name=liste_rouge][checked]')?.value;
+  return {
+    first: firstName(full),
+    full,
+    status: clean(d.querySelector('.blockquote_joueurs b')?.textContent),
+    validity: v ? new Date(yy, mm - 1, dd) : null,
+    wallet: after(/porte-monnaie \S+ : ([\d\s,.]+)\s?€/i).replace(/\s/g, ''),
+    carnets: after(/gratuit\S* et carnets :(.*?)Liste d'amis/i),
+    friends: [...d.querySelectorAll('#listeamis td')]
+      .filter((td) => td.querySelector('a[href*="clients_amis-del.php"]'))
+      .map((td) => tidyName(td.textContent ?? ''))
+      .filter(Boolean),
+    visibility: checked === '0' || checked === '1' || checked === '2' ? checked : null,
+  };
+}
+
+/** Compare deux noms sans tenir compte des accents, des majuscules ni de l'ordre des mots. */
+export function sameName(a: string, b: string): boolean {
+  const key = (s: string) =>
+    s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
+  return !!a && key(a) === key(b);
+}
+
+/** Corps de formulaire encodé en ISO-8859-1, comme l'attend le site (accents dans un nom de famille). */
+export function latin1Form(fields: Record<string, string>): string {
+  const enc = (s: string) =>
+    [...s]
+      .map((c) => {
+        const code = c.charCodeAt(0);
+        if (code < 128) return encodeURIComponent(c);
+        if (code < 256) return '%' + code.toString(16).toUpperCase().padStart(2, '0');
+        return '%3F'; // hors Latin-1 : le site ne pourrait pas le lire de toute façon
+      })
+      .join('');
+  return Object.entries(fields)
+    .map(([k, v]) => `${enc(k)}=${enc(v)}`)
+    .join('&');
+}
+
+// ---------- Transport ----------
+
+const latin1 = (bytes: Uint8Array) => new TextDecoder('iso-8859-1').decode(bytes);
+const fromBase64 = (b64: string) => Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0));
+
+async function nativeRequest(path: string, body?: string): Promise<string> {
+  const res = await CapacitorHttp.request({
+    url: SITE + path,
+    method: body === undefined ? 'GET' : 'POST',
+    responseType: 'arraybuffer',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/x-www-form-urlencoded' },
+    data: body,
+    connectTimeout: 15000,
+    readTimeout: 20000,
+  });
+  if (res.status >= 400) throw new Error(`Le site répond ${res.status}`);
+  return latin1(fromBase64(res.data as string));
+}
+
+/** Dans un navigateur (développement), on lit des pages d'exemple : le site refuse les appels de la WebView. */
+let demo: ((path: string, body?: string) => Promise<string>) | undefined;
+async function request(path: string, body?: string): Promise<string> {
+  if (Capacitor.isNativePlatform()) return nativeRequest(path, body);
+  demo ??= (await import('./demo')).demoRequest;
+  return demo(path, body);
+}
+
+/** GET d'une page qui demande d'être connecté. */
+async function page(path: string): Promise<string> {
+  const html = await request(path);
+  if (!isLoggedIn(html)) throw new SessionLost();
+  return html;
+}
+
+export const Site = {
+  async isLoggedIn(): Promise<boolean> {
+    return isLoggedIn(await request('index.php'));
+  },
+  /** Connexion membre. « souvenir » demande au site de garder la session longtemps. */
+  async login(nom: string, passwd: string): Promise<boolean> {
+    const form = { visonly: '', nom, passwd, souvenir: 'on', espace: '1', l: '', aff: '', id_produit: '' };
+    await request('login-membres.php', latin1Form(form));
+    return Site.isLoggedIn(); // seule preuve fiable : la page suivante propose « déconnexion »
+  },
+  async logout(): Promise<void> {
+    try {
+      await request('logout-2.php');
+    } finally {
+      if (Capacitor.isNativePlatform()) await CapacitorCookies.clearAllCookies();
+    }
+  },
+  async account(): Promise<Account> {
+    return parseAccount(await page('index.php?aff=mes-infos'));
+  },
+  async slots(p: number, jl: number): Promise<Slot[]> {
+    return parsePlanning(await page(`index.php?aff=planning&p=${p}&jl=${jl}`));
+  },
+};

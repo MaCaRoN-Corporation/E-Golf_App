@@ -1,0 +1,369 @@
+<div class="bg" aria-hidden="true"><i></i><i></i></div>
+
+@switch (state()) {
+  @case ('boot') {
+    <section class="gate" aria-busy="true" aria-label="Chargement"></section>
+  }
+  @case ('offline') {
+    <section class="gate" aria-labelledby="off-t">
+      <div class="gate-in center">
+        <p class="kicker">Golf du Fort</p>
+        <h1 id="off-t">Site injoignable</h1>
+        <p class="sub">Vérifie ta connexion internet, puis réessaie.</p>
+        <button class="cta" type="button" (click)="boot()">Réessayer</button>
+      </div>
+    </section>
+  }
+  @case ('login') {
+    <section class="gate" aria-labelledby="gl-t">
+      <div class="gate-in">
+        <p class="kicker">Golf du Fort</p>
+        <h1 id="gl-t">Connexion</h1>
+        <form novalidate (submit)="login($event)">
+          <label class="field"
+            ><span>Nom de famille ou identifiant</span
+            ><input name="id" autocomplete="username" autocapitalize="characters" required
+          /></label>
+          <label class="field"
+            ><span>Mot de passe</span><input name="pw" type="password" autocomplete="current-password" required
+          /></label>
+          <p class="err" role="alert">{{ loginErr() }}</p>
+          <button class="cta" type="submit" [disabled]="busy()">{{ busy() ? 'Connexion…' : 'Se connecter' }}</button>
+        </form>
+        <p class="fine foot">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="9" rx="2" />
+            <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+          </svg>
+          Mot de passe jamais enregistré sur le téléphone
+        </p>
+      </div>
+    </section>
+  }
+}
+
+@if (state() === 'app') {
+  <ui-tabs default-value="home" id="app" #app (valuechange)="pickTab($event)">
+    <main (pointerdown)="swipeStart($event)" (pointerup)="swipeEnd($event)">
+      <!-- ACCUEIL -->
+      <ui-tabs-panel value="home">
+        <p class="kicker">{{ today }}</p>
+        @if (subDays() === null) {
+          <h1>Bonjour {{ account()?.first ?? '' }}</h1>
+        } @else {
+          <section
+            class="subwarn glass"
+            role="status"
+            [attr.aria-label]="
+              subDays()! <= 0
+                ? 'Abonnement expiré'
+                : 'Abonnement : plus que ' + subDays() + ' jours, il expire le ' + validity()
+            "
+          >
+            @if (subDays()! <= 0) {
+              <span class="j num">Fini</span>
+              <span class="txt"><b>Abonnement terminé</b>Renouvelle à l'accueil du club</span>
+            } @else {
+              <span class="j num">{{ subDays() }}<small>j</small></span>
+              <span class="txt"><b>Abonnement bientôt fini</b>Expire le {{ validity() }}</span>
+            }
+          </section>
+        }
+
+        <section class="next glass" aria-label="Prochain départ" aria-live="polite">
+          <div
+            class="wx-art"
+            aria-hidden="true"
+            [attr.data-kind]="weather()?.kind"
+            [attr.data-on]="weather() ? '' : null"
+          >
+            <svg class="land" viewBox="0 0 400 90" preserveAspectRatio="none">
+              <path class="far" d="M0 58 C60 40 110 46 170 52 S300 34 400 44 V90 H0z" />
+              <g class="far">
+                <circle cx="300" cy="36" r="9" />
+                <circle cx="312" cy="32" r="11" />
+                <circle cx="324" cy="38" r="8" />
+                <rect x="310" y="38" width="3" height="10" />
+                <circle cx="40" cy="47" r="7" />
+                <circle cx="50" cy="44" r="9" />
+                <rect x="48" y="50" width="3" height="8" />
+              </g>
+              <path class="near" d="M0 74 C80 60 150 66 230 70 S350 58 400 64 V90 H0z" />
+              <path class="near" d="M262 66 V40 l14 5 -14 5" />
+            </svg>
+          </div>
+          @if (weather(); as w) {
+            <p
+              class="wx"
+              [attr.aria-label]="
+                'Météo au golf, ' +
+                w.when +
+                ' : ' +
+                w.temp +
+                ' degrés, ' +
+                w.label +
+                (w.rain ? ', ' + w.rain + ' % de risque de pluie' : '') +
+                ', vent ' +
+                w.wind +
+                ' kilomètres heure'
+              "
+            >
+              <b>{{ w.temp }}°</b>{{ w.label }}{{ w.rain ? ' · ' + w.rain + ' %' : '' }}<br />Vent
+              {{ w.wind }} km/h<br /><small>{{ w.when }}</small>
+            </p>
+          }
+          @if (next(); as n) {
+            <p class="kicker">Prochain départ · {{ dayLabel(n.jl) }}</p>
+            <span class="time num">{{ n.time }}</span>
+            <span class="meta"
+              ><b>{{ n.course }}</b> · {{ withText(n) }}</span
+            >
+          } @else {
+            <p class="kicker">{{ grids().size ? 'Aucun départ prévu' : 'Lecture de la grille…' }}</p>
+            <span class="time num">—</span>
+            <span class="meta">{{ grids().size ? 'Regarde les créneaux dans Départs' : '' }}</span>
+          }
+        </section>
+
+        @if (mine().length) {
+          <p class="section" id="resa-h">Mes réservations</p>
+          <ul class="rows" aria-labelledby="resa-h">
+            @for (m of mine(); track m.jl + m.course + m.time) {
+              <li class="resa">
+                <button
+                  class="face"
+                  type="button"
+                  (click)="openResa(m)"
+                  [attr.aria-label]="dayLabel(m.jl) + ' à ' + m.time + ', ' + m.course + ', ' + withText(m)"
+                >
+                  <span class="t num">{{ m.time }}</span>
+                  <span class="d"
+                    >{{ dayLabel(m.jl) }}<small>{{ m.course }} · {{ withText(m) }}</small></span
+                  >
+                </button>
+              </li>
+            }
+          </ul>
+        }
+        @if (loadErr()) {
+          <p class="hint" role="status">
+            {{ loadErr() }} <button class="retry" type="button" (click)="load()">Réessayer</button>
+          </p>
+        }
+
+        <div class="account">
+          <p class="section">Compte</p>
+          <div class="ledger glass">
+            <div>
+              <b>{{ account()?.wallet ? account()!.wallet + ' €' : '—' }}</b><span>Porte-monnaie</span>
+            </div>
+          </div>
+        </div>
+      </ui-tabs-panel>
+
+      <!-- DÉPARTS -->
+      <ui-tabs-panel value="tee">
+        <p class="kicker">Qui joue, et où il reste de la place</p>
+        <h1>Départs</h1>
+
+        <ui-segmented-control class="course" aria-label="Parcours" default-value="1" (valuechange)="pickCourse($event)">
+          <ui-segmented-control-indicator></ui-segmented-control-indicator>
+          @for (c of courses; track c.p) {
+            <ui-segmented-control-item [attr.value]="c.p">{{ c.name }}</ui-segmented-control-item>
+          }
+        </ui-segmented-control>
+
+        <div class="days">
+          <ui-segmented-control aria-label="Jour" default-value="0" (valuechange)="pickDay($event)">
+            @for (jl of days; track jl) {
+              <ui-segmented-control-item class="day" [attr.value]="jl" [attr.aria-label]="dayLabel(jl)"
+                ><small>{{ dowShort(jl) }}</small
+                ><b>{{ dateNum(jl) }}</b></ui-segmented-control-item
+              >
+            }
+          </ui-segmented-control>
+        </div>
+
+        <div class="players-row">
+          <span class="lbl" id="np-l">Places libres</span>
+          <ui-segmented-control
+            class="players"
+            aria-labelledby="np-l"
+            default-value="1"
+            (valuechange)="pickNeed($event)"
+          >
+            <ui-segmented-control-indicator></ui-segmented-control-indicator>
+            @for (n of [1, 2, 3, 4]; track n) {
+              <ui-segmented-control-item [attr.value]="n" [attr.aria-label]="'Au moins ' + plural(n, 'place')"
+                ><span class="ball" [class.on]="n <= need()"></span
+              ></ui-segmented-control-item>
+            }
+          </ui-segmented-control>
+        </div>
+
+        <div class="slots">
+          @if (slots() === undefined) {
+            <p class="hint">Lecture de la grille…</p>
+          } @else {
+            @for (s of shown(); track s.time) {
+              <button class="slot" type="button" (click)="openSlot(s)" [attr.aria-label]="slotLabel(s)">
+                <span class="t num">{{ s.time }}</span>
+                <span class="free">{{ s.taken === 0 ? 'libre' : plural(4 - s.taken, 'place') }}</span>
+                <span class="balls" aria-hidden="true">
+                  @for (b of balls(s); track $index) {
+                    <i class="ball" [class.on]="b !== ''" [class.mate]="b === 'mate'"></i>
+                  }
+                </span>
+              </button>
+            } @empty {
+              <p class="hint">
+                Aucun départ avec {{ plural(need(), 'place') }} libre{{ need() > 1 ? 's' : '' }} ce jour-là.
+              </p>
+            }
+          }
+        </div>
+      </ui-tabs-panel>
+
+      <!-- PROFIL -->
+      <ui-tabs-panel value="me">
+        <p class="kicker">{{ account()?.status }}</p>
+        <h1>Profil</h1>
+        <div class="kv">
+          <span>Abonnement</span
+          ><span>{{ account()?.validity ? "jusqu'au " + account()!.validity!.toLocaleDateString('fr-FR') : '' }}</span>
+        </div>
+        <div class="kv">
+          <span>Porte-monnaie</span
+          ><span class="num" style="font-size: 22px">{{ account()?.wallet ? account()!.wallet + ' €' : '' }}</span>
+        </div>
+        <div class="kv">
+          <span>Carnets</span><span>{{ account()?.carnets || 'aucun' }}</span>
+        </div>
+        <p class="section">Partenaires</p>
+        <button class="kv mates-open" type="button" (click)="openMates()">
+          <span class="freq-mini" aria-hidden="true">
+            @for (f of (account()?.friends ?? []).slice(0, 3); track f) {
+              <i>{{ firstName(f)[0] }}</i>
+            }
+          </span>
+          <span class="count">{{ plural(account()?.friends?.length ?? 0, 'partenaire') }}</span><span class="go"
+            >Voir</span
+          >
+        </button>
+        <div class="kv" style="margin-top: 8px">
+          <span>Qui voit mon profil</span><span>{{ account()?.visibility ? vis[account()!.visibility!] : '' }}</span>
+        </div>
+        <a class="kv" [href]="site"><span>Mot de passe, visibilité</span><span class="go">Sur le site</span></a>
+        <button
+          class="logout"
+          type="button"
+          [attr.data-holding]="holding() ? '' : null"
+          (pointerdown)="startHold()"
+          (pointerup)="stopHold()"
+          (pointerleave)="stopHold()"
+          (pointercancel)="stopHold()"
+          (contextmenu)="$event.preventDefault()"
+          (click)="holdClick($event)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" />
+            <path d="M10 17l-5-5 5-5" />
+            <path d="M5 12h11" /></svg
+          ><span>Maintenir pour se déconnecter</span>
+        </button>
+      </ui-tabs-panel>
+    </main>
+
+    <nav class="nav" aria-label="Navigation principale">
+      <ui-tabs-list
+        aria-label="Sections"
+        style="touch-action: none"
+        (pointerdown)="navDown($event)"
+        (pointermove)="navMove($event)"
+      >
+        <ui-tabs-tab value="home"
+          ><button type="button" aria-label="Accueil">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-5v-5.5H9V20H4z" /></svg></button
+        ></ui-tabs-tab>
+        <ui-tabs-tab value="tee"
+          ><button type="button" aria-label="Départs">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 21V3.5l7 3.5-7 3.5" />
+              <path d="M8 21h8" />
+            </svg></button
+        ></ui-tabs-tab>
+        <ui-tabs-tab value="me"
+          ><button type="button" aria-label="Profil">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="8.5" r="3.5" />
+              <path d="M5 20c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5" />
+            </svg></button
+        ></ui-tabs-tab>
+        <ui-tabs-indicator></ui-tabs-indicator>
+      </ui-tabs-list>
+    </nav>
+  </ui-tabs>
+
+  <!-- Inscrits d'un créneau -->
+  <ui-drawer side="bottom" #peekSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden class="peek">
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      <ui-drawer-title class="num">{{ peek()?.title }}</ui-drawer-title>
+      <p class="sub">{{ peek()?.sub }}</p>
+      <ul>
+        @for (p of peek()?.players ?? []; track p.name + $index) {
+          <li [class.mate]="isMate(p.name)">
+            <span>{{ p.name }}</span><span>{{ p.idx }}</span>
+          </li>
+        }
+      </ul>
+      <a class="cta link" [href]="site">Réserver sur le site</a>
+    </ui-drawer-content>
+  </ui-drawer>
+
+  <!-- Un de mes départs -->
+  <ui-drawer side="bottom" #resaSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden class="peek">
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      @if (resa(); as r) {
+        <div class="head">
+          <ui-drawer-title>Ton départ</ui-drawer-title>
+          <a class="calicon" [href]="calendarUrl(r)" aria-label="Ajouter à Google Agenda"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="4" y="5" width="16" height="15" rx="2" />
+              <path d="M4 10h16M9 3v4M15 3v4M12 13v4M10 15h4" /></svg
+          ></a>
+        </div>
+        <p class="sub">{{ dayLabel(r.jl) }} à {{ r.time }} · {{ r.course }}</p>
+        <ul aria-label="Joueurs du départ">
+          <li><span>Toi</span><span></span></li>
+          @for (p of r.players; track p.name + $index) {
+            <li [class.mate]="isMate(p.name)">
+              <span>{{ p.name }}</span><span>{{ p.idx }}</span>
+            </li>
+          }
+        </ul>
+        <a class="cta link" [href]="site">Annuler sur le site</a>
+      }
+    </ui-drawer-content>
+  </ui-drawer>
+
+  <!-- Mes partenaires -->
+  <ui-drawer side="bottom" #matesSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden>
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      <ui-drawer-title>Partenaires</ui-drawer-title>
+      <ul class="mates" aria-label="Mes partenaires">
+        @for (f of account()?.friends ?? []; track f) {
+          <li>
+            <span>{{ f }}</span>
+          </li>
+        }
+      </ul>
+      <p class="hint">Pour en ajouter ou en retirer, passe par le site.</p>
+    </ui-drawer-content>
+  </ui-drawer>
+}

@@ -33,7 +33,7 @@
                 "output": "assets"
               }
             ],
-            "styles": ["src/global.scss", "src/theme/variables.scss"],
+            "styles": ["node_modules/@ui-sdk/web/browser/web.css", "src/global.scss"],
             "scripts": [],
             "allowedCommonJsDependencies": ["lottie-web"],
             "browser": "src/main.ts"
@@ -98,7 +98,6 @@
           "options": {
             "buildTarget": "::development",
             "runnerConfig": "vitest.config.mts",
-            "setupFiles": ["src/test-setup.ts"],
             "tsConfig": "tsconfig.spec.json"
           }
         },

@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-test('visits the app root url', async ({ page }) => {
+// Dans un navigateur, l'app lit des pages d'exemple (le vrai site n'est joignable que depuis l'app native).
+test("se connecte et affiche l'accueil", async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('#container')).toContainText('Inbox');
+  await page.getByLabel('Nom de famille ou identifiant').fill('demo');
+  await page.getByLabel('Mot de passe').fill('demo');
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+  await expect(page.getByText('Porte-monnaie')).toBeVisible();
 });
