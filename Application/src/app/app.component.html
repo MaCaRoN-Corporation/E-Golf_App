@@ -1,4 +1,4 @@
-<app-golf />
+<app-golf [ready]="!showSplash()" />
 @if (showSplash()) {
   <app-splash (done)="showSplash.set(false)" />
 }

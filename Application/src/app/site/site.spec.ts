@@ -1,6 +1,16 @@
 import { failKind } from './bio';
-import { accountPage, planningPage } from './demo';
-import { isLoggedIn, latin1Form, parseAccount, parseMembers, parsePlanning, sameName, tidyName } from './site';
+import { accountPage, homePage, planningPage } from './demo';
+import {
+  isLoggedIn,
+  latin1Form,
+  parseAccount,
+  parseMembers,
+  parsePlanning,
+  parseBookForm,
+  parseReservations,
+  sameName,
+  tidyName,
+} from './site';
 
 // Balisage copié des vraies pages du site (17/12/2026), noms fictifs.
 const ROW = (time: string, label: string, red: number) =>
@@ -84,5 +94,28 @@ describe('site', () => {
     const a = parseAccount(accountPage());
     expect(Object.keys(a.friendTd)).toEqual(a.friends);
     expect(Object.values(a.friendTd).every((td) => /^\w+$/.test(td))).toBe(true);
+  });
+
+  it('lit « Mes réservations » (balisage relevé le 16/12/2026, nom fictif)', () => {
+    const html = `<div class="row"><div class="col-12 col-xs-12 " style="border-bottom: solid 1px #dee2e6;margin-top: 15px!important;"><b>Samedi 19/12/2026 à 12:18</b></div><div class="col-12 col-xs-12 " style=""><a href="depart-suppression.php?id=1400001&amp;p=1" onclick="return confirm('Supprimer ce départ ?');" class="btn btn-light btn-sm"><font color="red"><i class="far fa-trash-alt"></i></font></a> 1 Tour - DUPONT-MARTIN Jean &nbsp; &nbsp;</div></div>`;
+    expect(parseReservations(html)).toEqual([
+      { id: '1400001', p: 1, date: new Date(2026, 11, 19), time: '12:18', name: 'Dupont-Martin Jean' },
+    ]);
+    expect(parseReservations(homePage()).map((l) => l.id)).toEqual(['101', '102', '103']);
+  });
+
+  it('lit le formulaire « Réserver » (balisage relevé le 17/12/2026, noms fictifs)', () => {
+    const opts = (k: number) =>
+      `<select class='form-select' name='m${k}' style='border: none!important;' onChange='verif();decompte("s${k}");' id='s${k}'><option value='' id='initial${k}'>Ajouter un ami</option><option value='22364' class='m${k} k22364' id='u${k}-22364' >DUPONT-MARTIN Jean</option><option value='27677' class='m${k} k27677' id='u${k}-27677' >L&Eacute;GER Anne</option></select>`;
+    const html = `<blockquote class='blockquote_haut'><form method=post action='depart-enregistrement.php'> <input type=hidden name='jour' value='2026-12-22'> <input type=hidden name='heure' value='09:06:00'> <input type=hidden name='p' value='1'> <input type=hidden name='frequence' value='8'> <a href='index.php?aff=planning-ajout&d=2026-12-22&h=09:06:00&p=1&c=1&i=1'><button type='button'>1 Tour</button></a> </blockquote><div class='row'><blockquote class='blockquote_joueurs'>${opts(1)}</blockquote><blockquote class='blockquote_joueurs'>${opts(2)}</blockquote><blockquote class='blockquote_pasok'>PETIT Paul<br>Index : 27.0</blockquote></div><button type="submit" class="btn btn-success" id='boutton_reserv'>Réserver</button><input type=hidden name='par' value='1'> </form>`;
+    expect(parseBookForm(html)).toEqual({
+      fields: { jour: '2026-12-22', heure: '09:06:00', p: '1', frequence: '8', par: '1' },
+      seats: ['m1', 'm2'],
+      friends: [
+        { id: '22364', name: 'Dupont-Martin Jean' },
+        { id: '27677', name: 'Léger Anne' },
+      ],
+    });
+    expect(parseBookForm(html.replace("id='boutton_reserv'", ''))).toBeNull();
   });
 });

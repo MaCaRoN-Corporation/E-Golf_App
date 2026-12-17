@@ -1,24 +1,30 @@
 import type { ElementRef } from '@angular/core';
-import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, viewChild } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, effect, input, signal, viewChild } from '@angular/core';
 import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { CapacitorCalendar } from '@ebarooni/capacitor-calendar';
 import '@ui-sdk/web/drawer';
+import '@ui-sdk/web/listbox';
 import '@ui-sdk/web/segmented-control';
 import '@ui-sdk/web/tabs';
 
 import { Bio, BioError } from '../site/bio';
-import type { Account, Member, Player, Slot } from '../site/site';
+import type { Account, BookForm, Member, Player, ResaLine, Slot } from '../site/site';
 import { COURSES, DAYS, SITE, SessionLost, Site, firstName, sameName } from '../site/site';
 
 import type { Weather } from './weather';
 import { loadWeather } from './weather';
 
-/** Un de mes départs, retrouvé en lisant la grille (mon nom figure parmi les inscrits). */
+/** Un de mes départs : « Mes réservations » du site, complété par la grille (les autres joueurs). */
 interface Mine {
   jl: number;
+  p: number;
   course: string;
   time: string;
   /** Les autres joueurs du créneau. */
   players: Player[];
+  /** Mes lignes annulables (moi + ceux que j'ai inscrits) ; vide si lu seulement dans la grille. */
+  lines: ResaLine[];
 }
 type Sheet = { api: { open(): void; close(): void } } & HTMLElement;
 
@@ -35,6 +41,23 @@ const dayOf = (jl: number) => {
 };
 const andJoin = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} et ${a.at(-1)}`);
 const buzz = (p: number | number[] = 10) => navigator.vibrate?.(p);
+const norm = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Partenaires avec qui j'ai réservé depuis l'app (sur ce téléphone seulement). */
+const FREQ_KEY = 'eg-freq';
+const readFreq = (): Record<string, number> => {
+  try {
+    return JSON.parse(localStorage.getItem(FREQ_KEY) ?? '{}') as Record<string, number>;
+  } catch {
+    return {};
+  }
+};
+const saveFreq = (names: string[]) => {
+  const f = readFreq();
+  for (const n of names) f[n] = (f[n] ?? 0) + 3;
+  localStorage.setItem(FREQ_KEY, JSON.stringify(f));
+};
+/** Départs déjà mis dans l'agenda depuis ce téléphone (évite les doublons). */
+const CAL_KEY = 'eg-cal';
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Le site ne répond pas');
 
 @Component({
@@ -57,6 +80,10 @@ export class GolfComponent {
   protected readonly account = signal<Account | null>(null);
   /** Grilles lues : clé « p-jl ». */
   protected readonly grids = signal(new Map<string, Slot[]>());
+  /** « Mes réservations » lues sur le site ; null si la page n'a pas pu être lue (on retombe sur la grille). */
+  protected readonly resas = signal<ResaLine[] | null>(null);
+  protected readonly confirmCancel = signal('');
+  protected readonly resaErr = signal('');
   protected readonly loadErr = signal('');
   protected readonly weather = signal<Weather | null>(null);
   protected readonly tab = signal('home');
@@ -64,6 +91,21 @@ export class GolfComponent {
   protected readonly teeDay = signal(0);
   protected readonly need = signal(1);
   protected readonly peek = signal<{ title: string; sub: string; players: Player[] } | null>(null);
+  /** Fiche « Réserver » : form = undefined pendant la lecture du site, null si le site ne propose plus le créneau. */
+  protected readonly book = signal<{
+    p: number;
+    jl: number;
+    time: string;
+    sub: string;
+    players: Player[];
+    form: BookForm | null | undefined;
+    group: Member[];
+  } | null>(null);
+  protected readonly bookErr = signal('');
+  protected readonly calMsg = signal('');
+  protected readonly friendQ = signal('');
+  /** Change à chaque ouverture du choix : recrée la liste pour qu'elle reparte sans sélection. */
+  protected readonly friendKey = signal(0);
   protected readonly resa = signal<Mine | null>(null);
   protected readonly holding = signal(false);
   /** Profil : écriture en cours sur le site, message d'erreur, recherche de membres, retrait à confirmer. */
@@ -82,10 +124,12 @@ export class GolfComponent {
 
   private readonly app = viewChild<ElementRef<HTMLElement & { api: { select(v: string): void } }>>('app');
   private readonly peekSheet = viewChild<ElementRef<Sheet>>('peekSheet');
+  private readonly bookSheet = viewChild<ElementRef<Sheet>>('bookSheet');
+  private readonly friendSheet = viewChild<ElementRef<Sheet>>('friendSheet');
   private readonly resaSheet = viewChild<ElementRef<Sheet>>('resaSheet');
   private readonly matesSheet = viewChild<ElementRef<Sheet>>('matesSheet');
   private readonly addSheet = viewChild<ElementRef<Sheet>>('addSheet');
-  private readonly visSeg = viewChild<ElementRef<HTMLElement & { api?: { select(v: string): void } }>>('visSeg');
+  private readonly visSeg = viewChild<ElementRef<HTMLElement & { api?: { setValue(v: string): void } }>>('visSeg');
   private searchTimer?: ReturnType<typeof setTimeout>;
   private rmTimer?: ReturnType<typeof setTimeout>;
   private lastLoad = 0;
@@ -93,19 +137,43 @@ export class GolfComponent {
   /** Identifiants gardés le temps de répondre à « Déverrouiller avec ton empreinte ? », puis oubliés. */
   private pending: { username: string; password: string } | null = null;
 
-  /** Mes départs : les créneaux où mon nom figure, triés par date. */
+  /** Mes départs, triés par date : « Mes réservations » du site, sinon les créneaux de la grille où mon nom figure. */
   protected readonly mine = computed<Mine[]>(() => {
     const me = this.account()?.full ?? '';
+    const others = (p: number, jl: number, time: string) =>
+      (
+        this.grids()
+          .get(`${p}-${jl}`)
+          ?.find((s) => s.time === time)?.players ?? []
+      ).filter((x) => !sameName(x.name, me));
+    const name = (p: number) => COURSES.find((c) => c.p === p)?.name ?? '';
     const out: Mine[] = [];
-    for (const jl of this.days)
-      for (const c of COURSES)
-        for (const s of this.grids().get(`${c.p}-${jl}`) ?? [])
-          if (s.players.some((p) => sameName(p.name, me)))
-            out.push({ jl, course: c.name, time: s.time, players: s.players.filter((p) => !sameName(p.name, me)) });
+    const lines = this.resas();
+    if (lines)
+      for (const l of lines) {
+        const jl = Math.round((l.date.getTime() - dayOf(0).getTime()) / 86400000);
+        const m = out.find((x) => x.p === l.p && x.jl === jl && x.time === l.time);
+        if (m) m.lines.push(l);
+        else out.push({ jl, p: l.p, course: name(l.p), time: l.time, players: others(l.p, jl, l.time), lines: [l] });
+      }
+    else
+      for (const jl of this.days)
+        for (const c of COURSES)
+          for (const s of this.grids().get(`${c.p}-${jl}`) ?? [])
+            if (s.players.some((p) => sameName(p.name, me)))
+              out.push({ jl, p: c.p, course: c.name, time: s.time, players: others(c.p, jl, s.time), lines: [] });
     const soon = new Date(Date.now() - 30 * 60000);
     return out.filter((m) => this.when(m) > soon).sort((a, b) => a.jl - b.jl || a.time.localeCompare(b.time));
   });
   protected readonly next = computed(() => this.mine()[0] ?? null);
+  /** Heure courante, rafraîchie toutes les 30 s, pour le compte à rebours. */
+  private readonly now = signal(Date.now());
+  /** Compte à rebours du prochain départ, seulement dans les 3 dernières heures. */
+  protected readonly countdown = computed(() => {
+    const n = this.next();
+    const min = n ? Math.ceil((this.when(n).getTime() - this.now()) / 60000) : 0;
+    return min > 0 && min <= 180 ? { h: Math.floor(min / 60), m: min % 60 } : null;
+  });
 
   protected readonly slots = computed(() => this.grids().get(`${this.course()}-${this.teeDay()}`));
   protected readonly shown = computed(() => (this.slots() ?? []).filter((s) => 4 - s.taken >= this.need()));
@@ -118,12 +186,31 @@ export class GolfComponent {
     return d <= 90 ? d : null;
   });
 
+  /** Faux tant que le splash est à l'écran : l'empreinte n'est demandée qu'après. */
+  readonly ready = input(true);
+  private readonly splashGone = new Promise<void>((done) => {
+    const watch = effect(() => {
+      if (!this.ready()) return;
+      done();
+      watch.destroy();
+    });
+  });
+
+  /** « Qui voit mon profil » : default-value arrive après la création du contrôle, qui l'ignore ; on sélectionne nous-mêmes. */
+  private readonly syncVis = effect(() => {
+    const v = this.account()?.visibility;
+    const el = this.visSeg()?.nativeElement;
+    if (v && el) setTimeout(() => el.api?.setValue(v));
+  });
+
   constructor() {
     void this.boot();
     void App.addListener('resume', () => {
+      this.now.set(Date.now());
       if (this.state() === 'app' && Date.now() - this.lastLoad > 5 * 60000) void this.load();
     }).catch(() => undefined);
     void App.addListener('backButton', () => this.back()).catch(() => undefined);
+    setInterval(() => this.now.set(Date.now()), 30000);
   }
 
   // ---------- Accès ----------
@@ -131,7 +218,13 @@ export class GolfComponent {
     this.state.set('boot');
     this.bioCan.set(await Bio.available());
     this.bioOn.set(this.bioCan() && (await Bio.saved()));
-    if (this.bioOn()) return this.unlock();
+    if (this.bioOn()) {
+      // Écran « Bon retour » d'abord, puis la fenêtre d'empreinte d'Android, une fois le splash fini ou passé
+      this.state.set('unlock');
+      await this.splashGone;
+      await new Promise((r) => setTimeout(r, 400));
+      return this.unlock();
+    }
     try {
       if (await Site.isLoggedIn()) await this.enter();
       else this.state.set('login');
@@ -291,12 +384,15 @@ export class GolfComponent {
   }
 
   // ---------- Lecture du site ----------
-  /** Compte + les 10 jours de grille des deux parcours (4 requêtes à la fois, pour ménager le site). */
+  /** Compte + les 9 jours de grille des deux parcours (4 requêtes à la fois, pour ménager le site). */
   protected async load(): Promise<void> {
     this.lastLoad = Date.now();
     this.loadErr.set('');
     try {
       this.account.set(await Site.account());
+      this.resas.set(
+        await Site.reservations().catch((e: unknown) => (e instanceof SessionLost ? Promise.reject(e) : null)),
+      );
     } catch (e) {
       if (this.lost(e)) return;
       this.loadErr.set(errText(e));
@@ -360,6 +456,9 @@ export class GolfComponent {
     const m = s.players.filter((p) => this.isMate(p.name)).map((p) => firstName(p.name));
     return `${s.time}, ${free} place${free > 1 ? 's libres' : ' libre'}${m.length ? `, avec ${andJoin(m)}` : ''}. Voir les inscrits.`;
   }
+  protected pad(n: number): string {
+    return String(n).padStart(2, '0');
+  }
   protected plural(n: number, w: string): string {
     return `${n} ${w}${n > 1 ? 's' : ''}`;
   }
@@ -370,6 +469,45 @@ export class GolfComponent {
   }
 
   /** Lien Google Agenda : « Parcours de golf / de FootGolf », de l'heure pile à +1 h 30, à l'adresse du club. */
+  /**
+   * Dans l'app : l'événement va directement dans l'agenda du téléphone, avec les 5 rappels voulus
+   * (30 min, 1 h, 2 h, 3 h, 1 jour avant). Agenda refusé ou navigateur : lien Google Agenda (sans rappels).
+   */
+  protected async toCalendar(m: Mine): Promise<void> {
+    const key = `${dayOf(m.jl).toDateString()} ${m.time} ${m.p}`;
+    const done = JSON.parse(localStorage.getItem(CAL_KEY) ?? '[]') as string[];
+    if (done.includes(key)) {
+      this.calMsg.set('Déjà dans ton agenda.');
+      return;
+    }
+    if (Capacitor.isNativePlatform())
+      try {
+        if ((await CapacitorCalendar.requestFullCalendarAccess()).result === 'granted') {
+          const start = this.when(m).getTime();
+          await CapacitorCalendar.createEvent({
+            title: m.course === 'FootGolf' ? 'Parcours de FootGolf' : 'Parcours de golf',
+            startDate: start,
+            endDate: start + 90 * 60000,
+            location: ADDRESS,
+            description: this.calDetails(m),
+            alerts: [-30, -60, -120, -180, -1440],
+          });
+          localStorage.setItem(CAL_KEY, JSON.stringify([...done, key].slice(-40)));
+          buzz([10, 40, 10]);
+          this.calMsg.set('Ajouté à ton agenda, avec 5 rappels.');
+          return;
+        }
+      } catch {
+        // agenda indisponible : on passe par le lien
+      }
+    window.open(this.calendarUrl(m), '_blank', 'noopener');
+  }
+  private calDetails(m: Mine): string {
+    return (
+      `Départ ${m.course} à ${m.time}` +
+      (m.players.length ? `\nAvec ${andJoin(m.players.map((p) => p.name))}` : '\nSeul')
+    );
+  }
   protected calendarUrl(m: Mine): string {
     const z = (n: number) => String(n).padStart(2, '0');
     const at = (min: number) => {
@@ -382,15 +520,13 @@ export class GolfComponent {
       dates: `${at(0)}/${at(90)}`,
       ctz: 'Europe/Paris',
       location: ADDRESS,
-      details:
-        `Départ ${m.course} à ${m.time}` +
-        (m.players.length ? `\nAvec ${andJoin(m.players.map((p) => p.name))}` : '\nSeul'),
+      details: this.calDetails(m),
     });
     return `https://calendar.google.com/calendar/render?${q}`;
   }
 
   // ---------- Interactions ----------
-  private value(e: Event): string {
+  protected value(e: Event): string {
     return String((e as CustomEvent<{ value: string }>).detail?.value ?? '');
   }
   protected pickTab(e: Event): void {
@@ -416,11 +552,20 @@ export class GolfComponent {
   protected openSlot(s: Slot): void {
     const c = COURSES.find((x) => x.p === this.course())?.name ?? '';
     const what = s.players.length ? 'déjà inscrits' : s.taken === 4 ? 'indisponible' : "personne pour l'instant";
-    this.peek.set({ title: s.time, sub: `${this.dayLabel(this.teeDay())} · ${c} · ${what}`, players: s.players });
+    const [p, jl] = [this.course(), this.teeDay()];
+    const mineHere = this.mine().some((m) => m.p === p && m.jl === jl && m.time === s.time);
+    if (s.taken < 4 && !mineHere) {
+      void this.openBook(p, jl, s, c);
+      return;
+    }
+    this.peek.set({ title: s.time, sub: `${this.dayLabel(jl)} · ${c} · ${what}`, players: s.players });
     this.peekSheet()?.nativeElement.api.open();
   }
   protected openResa(m: Mine): void {
     this.resa.set(m);
+    this.calMsg.set('');
+    this.confirmCancel.set('');
+    this.resaErr.set('');
     this.resaSheet()?.nativeElement.api.open();
   }
   protected openMates(): void {
@@ -432,6 +577,127 @@ export class GolfComponent {
     this.members.set(null);
     this.profErr.set('');
     this.addSheet()?.nativeElement.api.open();
+  }
+
+  // ---------- Réserver un départ (comme la maquette : Ton groupe → Partenaire) ----------
+  /** Ouvre la fiche tout de suite, puis lit le formulaire du site (places, amis proposés). */
+  private async openBook(p: number, jl: number, s: Slot, course: string): Promise<void> {
+    const free = 4 - s.taken;
+    const sub = `${this.dayLabel(jl)} · ${course} · ${this.plural(free, 'place')} ${free > 1 ? 'libres' : 'libre'}`;
+    this.book.set({ p, jl, time: s.time, sub, players: s.players, form: undefined, group: [] });
+    this.bookErr.set('');
+    this.bookSheet()?.nativeElement.api.open();
+    try {
+      const form = await Site.bookForm(p, dayOf(jl), s.time);
+      this.book.update((b) => (b && b.time === s.time && b.jl === jl ? { ...b, form } : b));
+      if (!form) this.bookErr.set('Le site ne propose plus ce créneau.');
+    } catch (e) {
+      if (!this.lost(e)) this.bookErr.set(`${errText(e)}.`);
+    }
+  }
+  /** Déjà dans le groupe ou déjà inscrit sur le créneau. */
+  protected taken(m: Member): boolean {
+    const b = this.book();
+    return !!b && (b.group.some((g) => g.id === m.id) || b.players.some((p) => sameName(p.name, m.name)));
+  }
+  /**
+   * Fréquents : le site ne garde pas d'historique, alors l'app retient sur le téléphone
+   * avec qui je réserve, plus les amis présents sur mes départs à venir.
+   */
+  protected readonly frequent = computed(() => {
+    const score: Record<string, number> = { ...readFreq() };
+    for (const m of this.mine()) for (const p of m.players) score[p.name] = (score[p.name] ?? 0) + 1;
+    return (this.book()?.form?.friends ?? [])
+      .filter((f) => (score[f.name] ?? 0) > 0)
+      .sort((a, b) => (score[b.name] ?? 0) - (score[a.name] ?? 0))
+      .slice(0, 4);
+  });
+  /** Mes amis, filtrés par la recherche et rangés par lettre. */
+  protected readonly friendGroups = computed(() => {
+    const q = norm(this.friendQ());
+    const out: { letter: string; friends: Member[] }[] = [];
+    for (const f of [...(this.book()?.form?.friends ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'fr'))) {
+      if (q && !norm(f.name).includes(q)) continue;
+      const letter = norm(f.name[0]).toUpperCase();
+      if (out.at(-1)?.letter !== letter) out.push({ letter, friends: [] });
+      out.at(-1)!.friends.push(f);
+    }
+    return out;
+  });
+  protected openFriends(): void {
+    this.friendQ.set('');
+    this.friendKey.update((k) => k + 1);
+    this.friendSheet()?.nativeElement.api.open();
+  }
+  protected pick(m: Member): void {
+    if (this.taken(m)) return;
+    this.book.update((b) => (b?.form && b.group.length < b.form.seats.length ? { ...b, group: [...b.group, m] } : b));
+    buzz(8);
+    this.friendSheet()?.nativeElement.api.close();
+  }
+  protected pickFromList(e: Event): void {
+    const v = (e as CustomEvent<{ value: string | string[] | null }>).detail.value;
+    const id = Array.isArray(v) ? v[0] : v;
+    const m = this.book()?.form?.friends.find((f) => f.id === id);
+    if (m) this.pick(m);
+  }
+  protected unpick(k: number): void {
+    this.book.update((b) => (b ? { ...b, group: b.group.filter((_, i) => i !== k) } : b));
+    buzz(5);
+  }
+  protected firstOf(name: string): string {
+    return firstName(name);
+  }
+  /** Envoie la réservation, puis relit « Mes réservations » et la grille du jour. */
+  protected async confirmBook(): Promise<void> {
+    const b = this.book();
+    if (!b?.form || this.saving()) return;
+    this.saving.set(true);
+    this.bookErr.set('');
+    try {
+      this.resas.set(await Site.book(b.form, b.group));
+      buzz([10, 40, 10]);
+      saveFreq(b.group.map((g) => g.name));
+      const fresh = await Site.slots(b.p, b.jl).catch(() => null);
+      if (fresh) this.grids.update((g) => new Map(g).set(`${b.p}-${b.jl}`, fresh));
+      this.bookSheet()?.nativeElement.api.close();
+    } catch (e) {
+      if (!this.lost(e)) this.bookErr.set(`${errText(e)}.`);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  // ---------- Annuler un départ ----------
+  protected isMe(name: string): boolean {
+    return sameName(name, this.account()?.full ?? '');
+  }
+  /** Deux appuis, comme la confirmation du site ; puis on relit « Mes réservations » et la grille du jour. */
+  protected async cancelLine(m: Mine, l: ResaLine): Promise<void> {
+    clearTimeout(this.rmTimer);
+    if (this.confirmCancel() !== l.id) {
+      this.confirmCancel.set(l.id);
+      buzz(5);
+      this.rmTimer = setTimeout(() => this.confirmCancel.set(''), 3000);
+      return;
+    }
+    this.confirmCancel.set('');
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.resaErr.set('');
+    try {
+      this.resas.set(await Site.cancel(l));
+      buzz([10, 40, 10]);
+      const fresh = await Site.slots(m.p, m.jl).catch(() => null);
+      if (fresh) this.grids.update((g) => new Map(g).set(`${m.p}-${m.jl}`, fresh));
+      const still = this.mine().find((x) => x.p === m.p && x.jl === m.jl && x.time === m.time);
+      if (still && !this.isMe(l.name)) this.resa.set(still);
+      else this.resaSheet()?.nativeElement.api.close();
+    } catch (e) {
+      if (!this.lost(e)) this.resaErr.set(`${errText(e)}.`);
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   // ---------- Profil : écritures sur le site (chacune relue pour vérifier) ----------
@@ -455,7 +721,7 @@ export class GolfComponent {
     const v = this.value(e) as '0' | '1' | '2';
     const was = this.account()?.visibility ?? '0';
     if (v === was) return;
-    if (!(await this.write(() => Site.setVisibility(v)))) this.visSeg()?.nativeElement.api?.select(was);
+    if (!(await this.write(() => Site.setVisibility(v)))) this.visSeg()?.nativeElement.api?.setValue(was);
   }
   /** Retirer : un premier appui arme le bouton (« Confirmer »), le second retire. */
   protected async removeMate(name: string): Promise<void> {
@@ -484,6 +750,17 @@ export class GolfComponent {
         if (!this.lost(err)) this.profErr.set(`${errText(err)}.`);
       }
     }, 300);
+  }
+  protected async addLicensee(e: Event): Promise<void> {
+    e.preventDefault();
+    const f = e.target as HTMLFormElement;
+    const nom = (f.elements.namedItem('nom') as HTMLInputElement).value;
+    const licence = (f.elements.namedItem('licence') as HTMLInputElement).value;
+    if (!nom.trim() || !licence.trim()) return this.profErr.set('Renseigne le nom et le numéro de licence.');
+    if (await this.write(() => Site.addLicensee(nom, licence))) {
+      f.reset();
+      this.addSheet()?.nativeElement.api.close();
+    }
   }
   protected async addMate(m: Member): Promise<void> {
     if (await this.write(() => Site.addFriend(m))) this.members.update((l) => l?.filter((x) => x.id !== m.id) ?? null);

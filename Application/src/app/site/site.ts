@@ -4,7 +4,7 @@ import { Capacitor, CapacitorCookies, CapacitorHttp } from '@capacitor/core';
  * Accès au site de réservation du club (NetGolf, PHP, pages en ISO-8859-1, session par cookie).
  * Seules des lectures vérifiées le 17/12/2026 sont branchées : connexion, grille des départs, « Mon compte ».
  * Les requêtes passent par le HTTP natif de Capacitor : la WebView ne peut pas appeler le site (CORS),
- * et le cookie de session reste dans le magasin de cookies d'Android, entre deux lancements.
+ * et le cookie de session reste dans le magasin de cookies d'Android, entre deux lancements (voir keepSession).
  */
 export const SITE = 'https://lefort.reservations-golf.fr/';
 
@@ -44,12 +44,34 @@ export interface Member {
   id: string;
 }
 
+/**
+ * Une ligne de « Mes réservations » (accueil du site) : une par personne que J'AI inscrite,
+ * ou seulement la mienne si quelqu'un d'autre m'a inscrit. `id` sert à l'annuler.
+ */
+export interface ResaLine {
+  id: string;
+  p: number;
+  date: Date;
+  time: string;
+  name: string;
+}
+
+/** Formulaire « Réserver » d'un créneau (page `planning-ajout`, relevée le 17/12/2026). */
+export interface BookForm {
+  /** Champs cachés renvoyés tels quels : jour, heure, p, frequence, par. */
+  fields: Record<string, string>;
+  /** Une liste « Ajouter un ami » par place libre en plus de la mienne (m1, m2, m3). */
+  seats: string[];
+  /** Mes amis proposés dans ces listes, avec l'identifiant du site. */
+  friends: Member[];
+}
+
 export const COURSES = [
   { p: 1, name: '9 trous' },
   { p: 2, name: 'FootGolf' },
 ] as const;
-/** Le site ouvre la grille sur 10 jours (jl = 0 à 9). */
-export const DAYS = 10;
+/** Le site ouvre la grille sur 9 jours (jl = 0 à 8 : vérifié le 17/12/2026, jusqu'au 25). */
+export const DAYS = 9;
 
 // ---------- Lecture du HTML (fonctions pures, testées sur des pages réelles anonymisées) ----------
 
@@ -135,7 +157,61 @@ export function parseMembers(text: string): Member[] {
     .filter((m) => m.name && /^\w+$/.test(m.id));
 }
 
+/**
+ * Bloc « Mes réservations » (relevé le 16/12/2026) :
+ * `<b>Samedi 19/12/2026 à 12:18</b>` puis, par ligne, `<a href="depart-suppression.php?id=…&p=1">🗑</a> 1 Tour - NOM Prénom`.
+ */
+export function parseReservations(html: string): ResaLine[] {
+  const d = doc(html);
+  const out: ResaLine[] = [];
+  let date: Date | null = null;
+  let time = '';
+  const walk = d.createTreeWalker(d.body, 1 /* éléments */);
+  for (let n = walk.nextNode() as Element | null; n; n = walk.nextNode() as Element | null) {
+    const when = n.tagName === 'B' && clean(n.textContent).match(/(\d{2})\/(\d{2})\/(\d{4}) \S+ (\d{1,2}):(\d{2})/);
+    if (when) {
+      date = new Date(+when[3], +when[2] - 1, +when[1]);
+      time = `${when[4].padStart(2, '0')}:${when[5]}`;
+    }
+    const del =
+      n.tagName === 'A' && (n.getAttribute('href') ?? '').match(/depart-suppression\.php\?id=(\w+)&(?:amp;)?p=(\d+)/);
+    if (del && date) {
+      const name = clean(n.parentElement?.textContent).match(/-\s*(.+)$/)?.[1] ?? '';
+      out.push({ id: del[1], p: +del[2], date, time, name: tidyName(name) });
+    }
+  }
+  return out;
+}
+
 /** Compare deux noms sans tenir compte des accents, des majuscules ni de l'ordre des mots. */
+/**
+ * Le formulaire est mal imbriqué dans la page (DOMParser le coupe) : on le lit dans le texte brut.
+ * null si le site ne propose pas « Réserver » (créneau complet, déjà inscrit…).
+ */
+export function parseBookForm(html: string): BookForm | null {
+  const i = html.indexOf("action='depart-enregistrement.php'");
+  if (i < 0) return null;
+  const form = html.slice(i, html.indexOf('</form>', i));
+  if (!form.includes('boutton_reserv')) return null;
+  const attr = (tag: string, a: string) => tag.match(new RegExp(`${a}=['"]([^'"]*)`))?.[1];
+  const fields: Record<string, string> = {};
+  for (const [tag] of form.matchAll(/<input[^>]*>/g)) {
+    const name = attr(tag, 'name');
+    if (name && /type=['"]?hidden/.test(tag)) fields[name] = attr(tag, 'value') ?? '';
+  }
+  const seats = [...form.matchAll(/<select[^>]*name=['"](m\d)['"]/g)].map((m) => m[1]);
+  const list = form.match(/<select[\s\S]*?<\/select>/)?.[0] ?? '';
+  const friends = [...list.matchAll(/<option value=['"](\w+)['"][^>]*>([^<]*)/g)].map((m) => ({
+    id: m[1],
+    name: tidyName(clean(doc(m[2]).body.textContent)),
+  }));
+  return { fields, seats, friends };
+}
+
+/** Date locale au format du site (2026-12-22). */
+export const isoDay = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 export function sameName(a: string, b: string): boolean {
   const key = (s: string) =>
     s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
@@ -192,6 +268,23 @@ async function page(path: string): Promise<string> {
   return html;
 }
 
+/**
+ * Le site ne pose qu'un cookie de session (PHPSESSID, sans date) : Android l'efface quand l'app est tuée,
+ * d'où la reconnexion à chaque lancement. On le réécrit avec une date pour qu'il survive ;
+ * le site reste seul juge de sa validité (sinon : empreinte ou écran de connexion, comme avant).
+ */
+async function keepSession(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const id = (await CapacitorCookies.getCookies({ url: SITE }))['PHPSESSID'];
+    if (!id) return;
+    const expires = new Date(Date.now() + 30 * 86400000).toUTCString();
+    await CapacitorCookies.setCookie({ url: SITE, key: 'PHPSESSID', value: id, path: '/', expires });
+  } catch {
+    // sans conséquence : on se reconnectera au prochain lancement, comme avant
+  }
+}
+
 export const Site = {
   async isLoggedIn(): Promise<boolean> {
     return isLoggedIn(await request('index.php'));
@@ -200,7 +293,9 @@ export const Site = {
   async login(nom: string, passwd: string): Promise<boolean> {
     const form = { visonly: '', nom, passwd, souvenir: 'on', espace: '1', l: '', aff: '', id_produit: '' };
     await request('login-membres.php', latin1Form(form));
-    return Site.isLoggedIn(); // seule preuve fiable : la page suivante propose « déconnexion »
+    const ok = await Site.isLoggedIn(); // seule preuve fiable : la page suivante propose « déconnexion »
+    if (ok) await keepSession();
+    return ok;
   },
   async logout(): Promise<void> {
     try {
@@ -210,10 +305,16 @@ export const Site = {
     }
   },
   async account(): Promise<Account> {
-    return parseAccount(await page('index.php?aff=mes-infos'));
+    const a = parseAccount(await page('index.php?aff=mes-infos'));
+    void keepSession(); // à chaque lancement réussi, la date repart pour 30 jours
+    return a;
   },
   async slots(p: number, jl: number): Promise<Slot[]> {
     return parsePlanning(await page(`index.php?aff=planning&p=${p}&jl=${jl}`));
+  },
+
+  async reservations(): Promise<ResaLine[]> {
+    return parseReservations(await page('index.php'));
   },
 
   // ---------- Écritures : chacune est relue sur « Mon compte » pour vérifier que le site l'a prise ----------
@@ -234,6 +335,18 @@ export const Site = {
     if (!a.friends.some((f) => sameName(f, m.name))) throw new Error("Le site n'a pas ajouté ce partenaire");
     return a;
   },
+  /**
+   * Licencié FFGolf d'un autre club (non abonné) : formulaire « Rechercher » de « Mon compte ».
+   * Le site cherche la licence et l'ajoute aux amis s'il la trouve ; on juge sur la liste d'amis.
+   */
+  async addLicensee(nom: string, licence: string): Promise<Account> {
+    const before = (await Site.account()).friends;
+    await request('clients_ajout.php', latin1Form({ nom: nom.trim(), licence: licence.replace(/\s/g, '') }));
+    const a = await Site.account();
+    if (!a.friends.some((f) => !before.some((b) => sameName(b, f))))
+      throw new Error('Licence introuvable : vérifie le nom de famille et le numéro');
+    return a;
+  },
   async removeFriend(name: string, td: string): Promise<Account> {
     if (!/^\w+$/.test(td)) throw new Error('Partenaire inconnu');
     await page(`clients_amis-del.php?td=${td}`).catch((e: unknown) => {
@@ -242,6 +355,32 @@ export const Site = {
     const a = await Site.account();
     if (a.friends.some((f) => sameName(f, name))) throw new Error("Le site n'a pas retiré ce partenaire");
     return a;
+  },
+  /** Formulaire « Réserver » d'un créneau ; null si le site ne le propose plus. */
+  async bookForm(p: number, day: Date, time: string): Promise<BookForm | null> {
+    return parseBookForm(await page(`index.php?aff=planning-ajout&d=${isoDay(day)}&h=${time}:00&p=${p}&c=1`));
+  },
+  /** Réserve comme le bouton « Réserver » du site, avec les amis choisis ; vérifié sur « Mes réservations ». */
+  async book(form: BookForm, mates: Member[]): Promise<ResaLine[]> {
+    if (mates.length > form.seats.length) throw new Error('Plus assez de places');
+    const fields = { ...form.fields };
+    form.seats.forEach((s, k) => (fields[s] = mates[k]?.id ?? ''));
+    if (!isLoggedIn(await request('depart-enregistrement.php', latin1Form(fields)))) throw new SessionLost();
+    const all = await Site.reservations();
+    const time = (fields['heure'] ?? '').slice(0, 5);
+    if (!all.some((l) => l.p === +fields['p'] && isoDay(l.date) === fields['jour'] && l.time === time))
+      throw new Error("Le site n'a pas pris la réservation");
+    return all;
+  },
+  /** Annule une ligne de réservation (comme la corbeille du site, après sa confirmation). */
+  async cancel(line: ResaLine): Promise<ResaLine[]> {
+    if (!/^\w+$/.test(line.id)) throw new Error('Réservation inconnue');
+    await page(`depart-suppression.php?id=${line.id}&p=${line.p}`).catch((e: unknown) => {
+      if (e instanceof SessionLost) throw e;
+    });
+    const left = await Site.reservations();
+    if (left.some((l) => l.id === line.id)) throw new Error("Le site n'a pas annulé ce départ");
+    return left;
   },
   /**
    * Visibilité : même formulaire que « Enregistrer » sur le site, mots de passe laissés vides
