@@ -6,6 +6,7 @@ import {
   parseAccount,
   parseMembers,
   parsePlanning,
+  parseBookForm,
   parseReservations,
   sameName,
   tidyName,
@@ -101,5 +102,20 @@ describe('site', () => {
       { id: '1400001', p: 1, date: new Date(2026, 11, 19), time: '12:18', name: 'Dupont-Martin Jean' },
     ]);
     expect(parseReservations(homePage()).map((l) => l.id)).toEqual(['101', '102', '103']);
+  });
+
+  it('lit le formulaire « Réserver » (balisage relevé le 17/12/2026, noms fictifs)', () => {
+    const opts = (k: number) =>
+      `<select class='form-select' name='m${k}' style='border: none!important;' onChange='verif();decompte("s${k}");' id='s${k}'><option value='' id='initial${k}'>Ajouter un ami</option><option value='22364' class='m${k} k22364' id='u${k}-22364' >DUPONT-MARTIN Jean</option><option value='27677' class='m${k} k27677' id='u${k}-27677' >L&Eacute;GER Anne</option></select>`;
+    const html = `<blockquote class='blockquote_haut'><form method=post action='depart-enregistrement.php'> <input type=hidden name='jour' value='2026-12-22'> <input type=hidden name='heure' value='09:06:00'> <input type=hidden name='p' value='1'> <input type=hidden name='frequence' value='8'> <a href='index.php?aff=planning-ajout&d=2026-12-22&h=09:06:00&p=1&c=1&i=1'><button type='button'>1 Tour</button></a> </blockquote><div class='row'><blockquote class='blockquote_joueurs'>${opts(1)}</blockquote><blockquote class='blockquote_joueurs'>${opts(2)}</blockquote><blockquote class='blockquote_pasok'>PETIT Paul<br>Index : 27.0</blockquote></div><button type="submit" class="btn btn-success" id='boutton_reserv'>Réserver</button><input type=hidden name='par' value='1'> </form>`;
+    expect(parseBookForm(html)).toEqual({
+      fields: { jour: '2026-12-22', heure: '09:06:00', p: '1', frequence: '8', par: '1' },
+      seats: ['m1', 'm2'],
+      friends: [
+        { id: '22364', name: 'Dupont-Martin Jean' },
+        { id: '27677', name: 'Léger Anne' },
+      ],
+    });
+    expect(parseBookForm(html.replace("id='boutton_reserv'", ''))).toBeNull();
   });
 });

@@ -2,11 +2,12 @@ import type { ElementRef } from '@angular/core';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, viewChild } from '@angular/core';
 import { App } from '@capacitor/app';
 import '@ui-sdk/web/drawer';
+import '@ui-sdk/web/listbox';
 import '@ui-sdk/web/segmented-control';
 import '@ui-sdk/web/tabs';
 
 import { Bio, BioError } from '../site/bio';
-import type { Account, Member, Player, ResaLine, Slot } from '../site/site';
+import type { Account, BookForm, Member, Player, ResaLine, Slot } from '../site/site';
 import { COURSES, DAYS, SITE, SessionLost, Site, firstName, sameName } from '../site/site';
 
 import type { Weather } from './weather';
@@ -38,6 +39,21 @@ const dayOf = (jl: number) => {
 };
 const andJoin = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} et ${a.at(-1)}`);
 const buzz = (p: number | number[] = 10) => navigator.vibrate?.(p);
+const norm = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Partenaires avec qui j'ai réservé depuis l'app (sur ce téléphone seulement). */
+const FREQ_KEY = 'eg-freq';
+const readFreq = (): Record<string, number> => {
+  try {
+    return JSON.parse(localStorage.getItem(FREQ_KEY) ?? '{}') as Record<string, number>;
+  } catch {
+    return {};
+  }
+};
+const saveFreq = (names: string[]) => {
+  const f = readFreq();
+  for (const n of names) f[n] = (f[n] ?? 0) + 3;
+  localStorage.setItem(FREQ_KEY, JSON.stringify(f));
+};
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Le site ne répond pas');
 
 @Component({
@@ -71,6 +87,20 @@ export class GolfComponent {
   protected readonly teeDay = signal(0);
   protected readonly need = signal(1);
   protected readonly peek = signal<{ title: string; sub: string; players: Player[] } | null>(null);
+  /** Fiche « Réserver » : form = undefined pendant la lecture du site, null si le site ne propose plus le créneau. */
+  protected readonly book = signal<{
+    p: number;
+    jl: number;
+    time: string;
+    sub: string;
+    players: Player[];
+    form: BookForm | null | undefined;
+    group: Member[];
+  } | null>(null);
+  protected readonly bookErr = signal('');
+  protected readonly friendQ = signal('');
+  /** Change à chaque ouverture du choix : recrée la liste pour qu'elle reparte sans sélection. */
+  protected readonly friendKey = signal(0);
   protected readonly resa = signal<Mine | null>(null);
   protected readonly holding = signal(false);
   /** Profil : écriture en cours sur le site, message d'erreur, recherche de membres, retrait à confirmer. */
@@ -89,6 +119,8 @@ export class GolfComponent {
 
   private readonly app = viewChild<ElementRef<HTMLElement & { api: { select(v: string): void } }>>('app');
   private readonly peekSheet = viewChild<ElementRef<Sheet>>('peekSheet');
+  private readonly bookSheet = viewChild<ElementRef<Sheet>>('bookSheet');
+  private readonly friendSheet = viewChild<ElementRef<Sheet>>('friendSheet');
   private readonly resaSheet = viewChild<ElementRef<Sheet>>('resaSheet');
   private readonly matesSheet = viewChild<ElementRef<Sheet>>('matesSheet');
   private readonly addSheet = viewChild<ElementRef<Sheet>>('addSheet');
@@ -429,7 +461,7 @@ export class GolfComponent {
   }
 
   // ---------- Interactions ----------
-  private value(e: Event): string {
+  protected value(e: Event): string {
     return String((e as CustomEvent<{ value: string }>).detail?.value ?? '');
   }
   protected pickTab(e: Event): void {
@@ -455,7 +487,13 @@ export class GolfComponent {
   protected openSlot(s: Slot): void {
     const c = COURSES.find((x) => x.p === this.course())?.name ?? '';
     const what = s.players.length ? 'déjà inscrits' : s.taken === 4 ? 'indisponible' : "personne pour l'instant";
-    this.peek.set({ title: s.time, sub: `${this.dayLabel(this.teeDay())} · ${c} · ${what}`, players: s.players });
+    const [p, jl] = [this.course(), this.teeDay()];
+    const mineHere = this.mine().some((m) => m.p === p && m.jl === jl && m.time === s.time);
+    if (s.taken < 4 && !mineHere) {
+      void this.openBook(p, jl, s, c);
+      return;
+    }
+    this.peek.set({ title: s.time, sub: `${this.dayLabel(jl)} · ${c} · ${what}`, players: s.players });
     this.peekSheet()?.nativeElement.api.open();
   }
   protected openResa(m: Mine): void {
@@ -473,6 +511,95 @@ export class GolfComponent {
     this.members.set(null);
     this.profErr.set('');
     this.addSheet()?.nativeElement.api.open();
+  }
+
+  // ---------- Réserver un départ (comme la maquette : Ton groupe → Partenaire) ----------
+  /** Ouvre la fiche tout de suite, puis lit le formulaire du site (places, amis proposés). */
+  private async openBook(p: number, jl: number, s: Slot, course: string): Promise<void> {
+    const free = 4 - s.taken;
+    const sub = `${this.dayLabel(jl)} · ${course} · ${this.plural(free, 'place')} ${free > 1 ? 'libres' : 'libre'}`;
+    this.book.set({ p, jl, time: s.time, sub, players: s.players, form: undefined, group: [] });
+    this.bookErr.set('');
+    this.bookSheet()?.nativeElement.api.open();
+    try {
+      const form = await Site.bookForm(p, dayOf(jl), s.time);
+      this.book.update((b) => (b && b.time === s.time && b.jl === jl ? { ...b, form } : b));
+      if (!form) this.bookErr.set('Le site ne propose plus ce créneau.');
+    } catch (e) {
+      if (!this.lost(e)) this.bookErr.set(`${errText(e)}.`);
+    }
+  }
+  /** Déjà dans le groupe ou déjà inscrit sur le créneau. */
+  protected taken(m: Member): boolean {
+    const b = this.book();
+    return !!b && (b.group.some((g) => g.id === m.id) || b.players.some((p) => sameName(p.name, m.name)));
+  }
+  /**
+   * Fréquents : le site ne garde pas d'historique, alors l'app retient sur le téléphone
+   * avec qui je réserve, plus les amis présents sur mes départs à venir.
+   */
+  protected readonly frequent = computed(() => {
+    const score: Record<string, number> = { ...readFreq() };
+    for (const m of this.mine()) for (const p of m.players) score[p.name] = (score[p.name] ?? 0) + 1;
+    return (this.book()?.form?.friends ?? [])
+      .filter((f) => (score[f.name] ?? 0) > 0)
+      .sort((a, b) => (score[b.name] ?? 0) - (score[a.name] ?? 0))
+      .slice(0, 4);
+  });
+  /** Mes amis, filtrés par la recherche et rangés par lettre. */
+  protected readonly friendGroups = computed(() => {
+    const q = norm(this.friendQ());
+    const out: { letter: string; friends: Member[] }[] = [];
+    for (const f of [...(this.book()?.form?.friends ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'fr'))) {
+      if (q && !norm(f.name).includes(q)) continue;
+      const letter = norm(f.name[0]).toUpperCase();
+      if (out.at(-1)?.letter !== letter) out.push({ letter, friends: [] });
+      out.at(-1)!.friends.push(f);
+    }
+    return out;
+  });
+  protected openFriends(): void {
+    this.friendQ.set('');
+    this.friendKey.update((k) => k + 1);
+    this.friendSheet()?.nativeElement.api.open();
+  }
+  protected pick(m: Member): void {
+    if (this.taken(m)) return;
+    this.book.update((b) => (b?.form && b.group.length < b.form.seats.length ? { ...b, group: [...b.group, m] } : b));
+    buzz(8);
+    this.friendSheet()?.nativeElement.api.close();
+  }
+  protected pickFromList(e: Event): void {
+    const v = (e as CustomEvent<{ value: string | string[] | null }>).detail.value;
+    const id = Array.isArray(v) ? v[0] : v;
+    const m = this.book()?.form?.friends.find((f) => f.id === id);
+    if (m) this.pick(m);
+  }
+  protected unpick(k: number): void {
+    this.book.update((b) => (b ? { ...b, group: b.group.filter((_, i) => i !== k) } : b));
+    buzz(5);
+  }
+  protected firstOf(name: string): string {
+    return firstName(name);
+  }
+  /** Envoie la réservation, puis relit « Mes réservations » et la grille du jour. */
+  protected async confirmBook(): Promise<void> {
+    const b = this.book();
+    if (!b?.form || this.saving()) return;
+    this.saving.set(true);
+    this.bookErr.set('');
+    try {
+      this.resas.set(await Site.book(b.form, b.group));
+      buzz([10, 40, 10]);
+      saveFreq(b.group.map((g) => g.name));
+      const fresh = await Site.slots(b.p, b.jl).catch(() => null);
+      if (fresh) this.grids.update((g) => new Map(g).set(`${b.p}-${b.jl}`, fresh));
+      this.bookSheet()?.nativeElement.api.close();
+    } catch (e) {
+      if (!this.lost(e)) this.bookErr.set(`${errText(e)}.`);
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   // ---------- Annuler un départ ----------

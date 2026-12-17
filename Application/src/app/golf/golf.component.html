@@ -420,7 +420,110 @@
           </li>
         }
       </ul>
-      <a class="cta link" [href]="site">Réserver sur le site</a>
+    </ui-drawer-content>
+  </ui-drawer>
+
+  <!-- Réserver un départ (maquette : fiche « Ton groupe ») -->
+  <ui-drawer side="bottom" #bookSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden>
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      @if (book(); as b) {
+        <ui-drawer-title class="num">{{ b.time }}</ui-drawer-title>
+        <p class="sub">{{ b.sub }}</p>
+        <ul class="already">
+          @for (p of b.players; track p.name + $index) {
+            <li [class.mate]="isMate(p.name)">
+              <span>{{ p.name }}</span><span class="num">{{ p.idx }}</span>
+            </li>
+          }
+        </ul>
+        <p class="lbl">Ton groupe</p>
+        <ol class="seats" aria-label="Ton groupe">
+          <li>
+            <div class="seat me"><span class="ball"></span><span>Toi</span><span>réservant</span></div>
+          </li>
+          @for (g of b.group; track g.id) {
+            <li>
+              <button
+                class="seat filled"
+                type="button"
+                [attr.aria-label]="'Retirer ' + g.name"
+                (click)="unpick($index)"
+              >
+                <span class="ball"></span><span>{{ g.name }}</span
+                ><span class="rm">Retirer</span>
+              </button>
+            </li>
+          }
+          @if (b.form && b.group.length < b.form.seats.length) {
+            <li>
+              <button class="seat add" type="button" (click)="openFriends()">
+                <span class="ball"></span><span>Ajouter un partenaire</span>
+              </button>
+            </li>
+          }
+        </ol>
+        <p class="err" role="alert">{{ bookErr() }}</p>
+        <button class="cta" type="button" [disabled]="saving() || !b.form" (click)="confirmBook()">
+          {{ saving() ? 'Réservation…' : b.form === undefined ? 'Lecture du créneau…' : 'Réserver' }}
+        </button>
+      }
+    </ui-drawer-content>
+  </ui-drawer>
+
+  <!-- Choisir un partenaire (maquette : fréquents, recherche, liste par lettre) -->
+  <ui-drawer side="bottom" #friendSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden class="friends">
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      <ui-drawer-title>Partenaire</ui-drawer-title>
+      @if (!friendQ() && frequent().length) {
+        <div class="freq" role="group" aria-label="Partenaires fréquents">
+          @for (f of frequent(); track f.id) {
+            <button
+              type="button"
+              [disabled]="taken(f)"
+              [attr.aria-label]="f.name + (taken(f) ? ', déjà dans le groupe' : '')"
+              (click)="pick(f)"
+            >
+              <span class="av" aria-hidden="true">{{ firstOf(f.name)[0] }}</span>{{ firstOf(f.name) }}
+            </button>
+          }
+        </div>
+      }
+      <label class="search"
+        ><span class="sr-only">Chercher un ami</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="m16 16 4 4" />
+        </svg>
+        <input
+          type="search"
+          placeholder="Chercher"
+          autocomplete="off"
+          enterkeyhint="search"
+          [value]="friendQ()"
+          (input)="friendQ.set(value($event))"
+      /></label>
+      @for (k of [friendKey()]; track k) {
+        @if (friendGroups().length) {
+          <ui-listbox aria-label="Amis" class="flist" (valuechange)="pickFromList($event)">
+            @for (g of friendGroups(); track g.letter) {
+              <ui-listbox-group>
+                <ui-listbox-group-label>{{ g.letter }}</ui-listbox-group-label>
+                @for (f of g.friends; track f.id) {
+                  <ui-listbox-item [attr.value]="f.id" [attr.label]="f.name" [attr.disabled]="taken(f) ? '' : null"
+                    >{{ f.name }}<span class="ball" aria-hidden="true"></span
+                  ></ui-listbox-item>
+                }
+              </ui-listbox-group>
+            }
+          </ui-listbox>
+        } @else {
+          <p class="flist empty">Personne ne s'appelle « {{ friendQ() }} » dans tes amis.</p>
+        }
+      }
     </ui-drawer-content>
   </ui-drawer>
 

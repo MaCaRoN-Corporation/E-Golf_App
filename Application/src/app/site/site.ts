@@ -56,6 +56,16 @@ export interface ResaLine {
   name: string;
 }
 
+/** Formulaire « Réserver » d'un créneau (page `planning-ajout`, relevée le 17/12/2026). */
+export interface BookForm {
+  /** Champs cachés renvoyés tels quels : jour, heure, p, frequence, par. */
+  fields: Record<string, string>;
+  /** Une liste « Ajouter un ami » par place libre en plus de la mienne (m1, m2, m3). */
+  seats: string[];
+  /** Mes amis proposés dans ces listes, avec l'identifiant du site. */
+  friends: Member[];
+}
+
 export const COURSES = [
   { p: 1, name: '9 trous' },
   { p: 2, name: 'FootGolf' },
@@ -174,6 +184,34 @@ export function parseReservations(html: string): ResaLine[] {
 }
 
 /** Compare deux noms sans tenir compte des accents, des majuscules ni de l'ordre des mots. */
+/**
+ * Le formulaire est mal imbriqué dans la page (DOMParser le coupe) : on le lit dans le texte brut.
+ * null si le site ne propose pas « Réserver » (créneau complet, déjà inscrit…).
+ */
+export function parseBookForm(html: string): BookForm | null {
+  const i = html.indexOf("action='depart-enregistrement.php'");
+  if (i < 0) return null;
+  const form = html.slice(i, html.indexOf('</form>', i));
+  if (!form.includes('boutton_reserv')) return null;
+  const attr = (tag: string, a: string) => tag.match(new RegExp(`${a}=['"]([^'"]*)`))?.[1];
+  const fields: Record<string, string> = {};
+  for (const [tag] of form.matchAll(/<input[^>]*>/g)) {
+    const name = attr(tag, 'name');
+    if (name && /type=['"]?hidden/.test(tag)) fields[name] = attr(tag, 'value') ?? '';
+  }
+  const seats = [...form.matchAll(/<select[^>]*name=['"](m\d)['"]/g)].map((m) => m[1]);
+  const list = form.match(/<select[\s\S]*?<\/select>/)?.[0] ?? '';
+  const friends = [...list.matchAll(/<option value=['"](\w+)['"][^>]*>([^<]*)/g)].map((m) => ({
+    id: m[1],
+    name: tidyName(clean(doc(m[2]).body.textContent)),
+  }));
+  return { fields, seats, friends };
+}
+
+/** Date locale au format du site (2026-12-22). */
+export const isoDay = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 export function sameName(a: string, b: string): boolean {
   const key = (s: string) =>
     s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
@@ -284,6 +322,22 @@ export const Site = {
     const a = await Site.account();
     if (a.friends.some((f) => sameName(f, name))) throw new Error("Le site n'a pas retiré ce partenaire");
     return a;
+  },
+  /** Formulaire « Réserver » d'un créneau ; null si le site ne le propose plus. */
+  async bookForm(p: number, day: Date, time: string): Promise<BookForm | null> {
+    return parseBookForm(await page(`index.php?aff=planning-ajout&d=${isoDay(day)}&h=${time}:00&p=${p}&c=1`));
+  },
+  /** Réserve comme le bouton « Réserver » du site, avec les amis choisis ; vérifié sur « Mes réservations ». */
+  async book(form: BookForm, mates: Member[]): Promise<ResaLine[]> {
+    if (mates.length > form.seats.length) throw new Error('Plus assez de places');
+    const fields = { ...form.fields };
+    form.seats.forEach((s, k) => (fields[s] = mates[k]?.id ?? ''));
+    if (!isLoggedIn(await request('depart-enregistrement.php', latin1Form(fields)))) throw new SessionLost();
+    const all = await Site.reservations();
+    const time = (fields['heure'] ?? '').slice(0, 5);
+    if (!all.some((l) => l.p === +fields['p'] && isoDay(l.date) === fields['jour'] && l.time === time))
+      throw new Error("Le site n'a pas pris la réservation");
+    return all;
   },
   /** Annule une ligne de réservation (comme la corbeille du site, après sa confirmation). */
   async cancel(line: ResaLine): Promise<ResaLine[]> {
