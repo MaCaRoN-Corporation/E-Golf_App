@@ -311,18 +311,33 @@
             }
           </span>
           <span class="count">{{ plural(account()?.friends?.length ?? 0, 'partenaire') }}</span><span class="go"
-            >Voir</span
+            >Gérer</span
           >
         </button>
-        <div class="kv" style="margin-top: 8px">
-          <span>Qui voit mon profil</span><span>{{ account()?.visibility ? vis[account()!.visibility!] : '' }}</span>
-        </div>
+        <p class="section" id="vis-l">Qui voit mon profil</p>
+        @if (account(); as a) {
+          <!-- Site : liste_rouge 1 = liste rouge, 2 = amis uniquement, 0 = tout le monde -->
+          <ui-segmented-control
+            class="course vis"
+            #visSeg
+            aria-labelledby="vis-l"
+            [attr.default-value]="a.visibility ?? '0'"
+            [attr.aria-busy]="saving()"
+            (valuechange)="pickVis($event)"
+          >
+            <ui-segmented-control-indicator></ui-segmented-control-indicator>
+            <ui-segmented-control-item value="1">Personne</ui-segmented-control-item>
+            <ui-segmented-control-item value="2">Mes amis</ui-segmented-control-item>
+            <ui-segmented-control-item value="0">Tout le monde</ui-segmented-control-item>
+          </ui-segmented-control>
+        }
+        <p class="err" role="alert">{{ profErr() }}</p>
         @if (bioCan()) {
           <button class="kv" type="button" (click)="toggleBio()">
             <span>Empreinte digitale</span><span class="go">{{ bioOn() ? 'Désactiver' : 'Activer' }}</span>
           </button>
         }
-        <a class="kv" [href]="site"><span>Mot de passe, visibilité</span><span class="go">Sur le site</span></a>
+        <a class="kv" [href]="site"><span>Mot de passe</span><span class="go">Sur le site</span></a>
         <button
           class="logout"
           type="button"
@@ -425,14 +440,70 @@
     <ui-drawer-content initial-focus="content" hidden>
       <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
       <ui-drawer-title>Partenaires</ui-drawer-title>
+      <button class="seat add" type="button" (click)="openAdd()">
+        <span class="ball"></span><span>Ajouter un partenaire</span>
+      </button>
+      <p class="err" role="alert">{{ profErr() }}</p>
       <ul class="mates" aria-label="Mes partenaires">
         @for (f of account()?.friends ?? []; track f) {
           <li>
-            <span>{{ f }}</span>
+            <span>{{ f }}</span><button
+              type="button"
+              [disabled]="saving()"
+              [attr.aria-label]="(confirmRm() === f ? 'Confirmer le retrait de ' : 'Retirer ') + f"
+              [style.color]="confirmRm() === f ? 'var(--red)' : null"
+              (click)="removeMate(f)"
+            >
+              {{ confirmRm() === f ? 'Confirmer' : 'Retirer' }}
+            </button>
           </li>
         }
       </ul>
-      <p class="hint">Pour en ajouter ou en retirer, passe par le site.</p>
+    </ui-drawer-content>
+  </ui-drawer>
+
+  <ui-drawer side="bottom" #addSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden>
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      <ui-drawer-title>Ajouter</ui-drawer-title>
+      <label class="search"
+        ><span class="sr-only">Chercher un membre du club</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="m16 16 4 4" />
+        </svg>
+        <input
+          type="search"
+          placeholder="Nom de famille"
+          autocomplete="off"
+          autocapitalize="characters"
+          enterkeyhint="search"
+          (input)="searchMembers($event)"
+      /></label>
+      <p class="err" role="alert">{{ profErr() }}</p>
+      <ul class="mates" aria-live="polite" aria-label="Membres trouvés">
+        @for (m of members() ?? []; track m.id) {
+          <li>
+            <span>{{ m.name }}</span><button
+              class="plus"
+              type="button"
+              [disabled]="saving()"
+              [attr.aria-label]="'Ajouter ' + m.name"
+              (click)="addMate(m)"
+            >
+              Ajouter
+            </button>
+          </li>
+        } @empty {
+          @if (members()) {
+            <li><span class="hint">Aucun abonné trouvé</span></li>
+          }
+        }
+      </ul>
+      <p class="hint">
+        Tape le début du nom de famille : le site ne cherche pas par prénom. Abonnés du club seulement.
+      </p>
     </ui-drawer-content>
   </ui-drawer>
 }

@@ -6,7 +6,7 @@ import '@ui-sdk/web/segmented-control';
 import '@ui-sdk/web/tabs';
 
 import { Bio, BioError } from '../site/bio';
-import type { Account, Player, Slot } from '../site/site';
+import type { Account, Member, Player, Slot } from '../site/site';
 import { COURSES, DAYS, SITE, SessionLost, Site, firstName, sameName } from '../site/site';
 
 import type { Weather } from './weather';
@@ -26,7 +26,6 @@ const DOW = ['Dim.', 'Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.'];
 const DOWL = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const TABS = ['home', 'tee', 'me'];
 const ADDRESS = 'Golf Du Fort, Rte du Fort Uhrich, 67400 Illkirch-Graffenstaden, France';
-const VIS = { '1': 'Personne (liste rouge)', '2': 'Mes amis', '0': 'Tout le monde' } as const;
 
 const dayOf = (jl: number) => {
   const d = new Date();
@@ -67,10 +66,14 @@ export class GolfComponent {
   protected readonly peek = signal<{ title: string; sub: string; players: Player[] } | null>(null);
   protected readonly resa = signal<Mine | null>(null);
   protected readonly holding = signal(false);
+  /** Profil : écriture en cours sur le site, message d'erreur, recherche de membres, retrait à confirmer. */
+  protected readonly saving = signal(false);
+  protected readonly profErr = signal('');
+  protected readonly members = signal<Member[] | null>(null);
+  protected readonly confirmRm = signal('');
 
   protected readonly days = Array.from({ length: DAYS }, (_, i) => i);
   protected readonly courses = COURSES;
-  protected readonly vis = VIS;
   protected readonly site = SITE;
   protected readonly firstName = firstName;
   protected readonly today = new Date()
@@ -81,6 +84,10 @@ export class GolfComponent {
   private readonly peekSheet = viewChild<ElementRef<Sheet>>('peekSheet');
   private readonly resaSheet = viewChild<ElementRef<Sheet>>('resaSheet');
   private readonly matesSheet = viewChild<ElementRef<Sheet>>('matesSheet');
+  private readonly addSheet = viewChild<ElementRef<Sheet>>('addSheet');
+  private readonly visSeg = viewChild<ElementRef<HTMLElement & { api?: { select(v: string): void } }>>('visSeg');
+  private searchTimer?: ReturnType<typeof setTimeout>;
+  private rmTimer?: ReturnType<typeof setTimeout>;
   private lastLoad = 0;
   private holdTimer?: ReturnType<typeof setTimeout>;
   /** Identifiants gardés le temps de répondre à « Déverrouiller avec ton empreinte ? », puis oubliés. */
@@ -417,7 +424,69 @@ export class GolfComponent {
     this.resaSheet()?.nativeElement.api.open();
   }
   protected openMates(): void {
+    this.profErr.set('');
+    this.confirmRm.set('');
     this.matesSheet()?.nativeElement.api.open();
+  }
+  protected openAdd(): void {
+    this.members.set(null);
+    this.profErr.set('');
+    this.addSheet()?.nativeElement.api.open();
+  }
+
+  // ---------- Profil : écritures sur le site (chacune relue pour vérifier) ----------
+  /** Lance une écriture, garde « Mon compte » à jour ; en cas d'échec, l'état affiché reste celui du site. */
+  private async write(run: () => Promise<Account>): Promise<boolean> {
+    if (this.saving()) return false;
+    this.saving.set(true);
+    this.profErr.set('');
+    try {
+      this.account.set(await run());
+      buzz(8);
+      return true;
+    } catch (e) {
+      if (!this.lost(e)) this.profErr.set(`${errText(e)}.`);
+      return false;
+    } finally {
+      this.saving.set(false);
+    }
+  }
+  protected async pickVis(e: Event): Promise<void> {
+    const v = this.value(e) as '0' | '1' | '2';
+    const was = this.account()?.visibility ?? '0';
+    if (v === was) return;
+    if (!(await this.write(() => Site.setVisibility(v)))) this.visSeg()?.nativeElement.api?.select(was);
+  }
+  /** Retirer : un premier appui arme le bouton (« Confirmer »), le second retire. */
+  protected async removeMate(name: string): Promise<void> {
+    clearTimeout(this.rmTimer);
+    if (this.confirmRm() !== name) {
+      this.confirmRm.set(name);
+      buzz(5);
+      this.rmTimer = setTimeout(() => this.confirmRm.set(''), 3000);
+      return;
+    }
+    this.confirmRm.set('');
+    const td = this.account()?.friendTd[name] ?? '';
+    await this.write(() => Site.removeFriend(name, td));
+  }
+  protected searchMembers(e: Event): void {
+    const q = (e.target as HTMLInputElement).value.trim();
+    clearTimeout(this.searchTimer);
+    if (q.length < 2) return this.members.set(null);
+    this.searchTimer = setTimeout(async () => {
+      try {
+        const known = this.account()?.friends ?? [];
+        const found = await Site.searchMembers(q);
+        this.members.set(found.filter((m) => !known.some((f) => sameName(f, m.name))));
+        this.profErr.set('');
+      } catch (err) {
+        if (!this.lost(err)) this.profErr.set(`${errText(err)}.`);
+      }
+    }, 300);
+  }
+  protected async addMate(m: Member): Promise<void> {
+    if (await this.write(() => Site.addFriend(m))) this.members.update((l) => l?.filter((x) => x.id !== m.id) ?? null);
   }
 
   /** Se déconnecter : appui long d'une seconde, pour éviter le clic par erreur. */

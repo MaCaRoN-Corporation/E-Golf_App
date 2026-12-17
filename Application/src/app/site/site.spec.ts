@@ -1,6 +1,6 @@
 import { failKind } from './bio';
 import { accountPage, planningPage } from './demo';
-import { isLoggedIn, latin1Form, parseAccount, parsePlanning, sameName, tidyName } from './site';
+import { isLoggedIn, latin1Form, parseAccount, parseMembers, parsePlanning, sameName, tidyName } from './site';
 
 // Balisage copié des vraies pages du site (17/12/2026), noms fictifs.
 const ROW = (time: string, label: string, red: number) =>
@@ -70,5 +70,19 @@ describe('site', () => {
     expect(failKind('4')).toBe('locked');
     expect(failKind('21')).toBe('reset');
     expect(failKind(undefined)).toBe('other');
+  });
+
+  it("lit l'autocomplétion du site : entités HTML décodées, null = aucun résultat", () => {
+    expect(parseMembers('[{"value":"BLANC Micka&euml;l ","desc":" ","id":"0a1f","licence_ffg":null}]')).toEqual([
+      { name: 'Blanc Mickaël', id: '0a1f' },
+    ]);
+    expect(parseMembers('null')).toEqual([]);
+    expect(parseMembers('[{"value":"X Y","id":"../x"}]')).toEqual([]);
+  });
+
+  it('garde le lien de retrait de chaque partenaire', () => {
+    const a = parseAccount(accountPage());
+    expect(Object.keys(a.friendTd)).toEqual(a.friends);
+    expect(Object.values(a.friendTd).every((td) => /^\w+$/.test(td))).toBe(true);
   });
 });
