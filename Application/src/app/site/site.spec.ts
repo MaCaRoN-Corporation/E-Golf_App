@@ -1,6 +1,15 @@
 import { failKind } from './bio';
-import { accountPage, planningPage } from './demo';
-import { isLoggedIn, latin1Form, parseAccount, parseMembers, parsePlanning, sameName, tidyName } from './site';
+import { accountPage, homePage, planningPage } from './demo';
+import {
+  isLoggedIn,
+  latin1Form,
+  parseAccount,
+  parseMembers,
+  parsePlanning,
+  parseReservations,
+  sameName,
+  tidyName,
+} from './site';
 
 // Balisage copié des vraies pages du site (17/12/2026), noms fictifs.
 const ROW = (time: string, label: string, red: number) =>
@@ -84,5 +93,13 @@ describe('site', () => {
     const a = parseAccount(accountPage());
     expect(Object.keys(a.friendTd)).toEqual(a.friends);
     expect(Object.values(a.friendTd).every((td) => /^\w+$/.test(td))).toBe(true);
+  });
+
+  it('lit « Mes réservations » (balisage relevé le 16/12/2026, nom fictif)', () => {
+    const html = `<div class="row"><div class="col-12 col-xs-12 " style="border-bottom: solid 1px #dee2e6;margin-top: 15px!important;"><b>Samedi 19/12/2026 à 12:18</b></div><div class="col-12 col-xs-12 " style=""><a href="depart-suppression.php?id=1400001&amp;p=1" onclick="return confirm('Supprimer ce départ ?');" class="btn btn-light btn-sm"><font color="red"><i class="far fa-trash-alt"></i></font></a> 1 Tour - DUPONT-MARTIN Jean &nbsp; &nbsp;</div></div>`;
+    expect(parseReservations(html)).toEqual([
+      { id: '1400001', p: 1, date: new Date(2026, 11, 19), time: '12:18', name: 'Dupont-Martin Jean' },
+    ]);
+    expect(parseReservations(homePage()).map((l) => l.id)).toEqual(['101', '102', '103']);
   });
 });

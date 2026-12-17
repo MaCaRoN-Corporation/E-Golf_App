@@ -18,6 +18,33 @@ const MEMBERS = [
   { value: 'MASSON Yann ', id: 'm4' },
   { value: 'MOREL Sylvain ', id: 'm5' },
 ];
+const ME = `${DEMO_ME.last} ${DEMO_ME.first}`;
+// Mes réservations de démo : à J+2 je me suis inscrit avec Léa (2 lignes), à J+4 quelqu'un m'a inscrit (ma ligne seule).
+const RESAS = [
+  { id: '101', p: 1, jl: 2, time: '12:18', name: ME },
+  { id: '102', p: 1, jl: 2, time: '12:18', name: FRIENDS[0] },
+  { id: '103', p: 1, jl: 4, time: '10:34', name: ME },
+];
+const cancelled = new Set<string>();
+const DAYS_FR = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
+export function homePage(): string {
+  const blocks = [...new Set(RESAS.filter((r) => !cancelled.has(r.id)).map((r) => `${r.jl} ${r.time}`))].map((k) => {
+    const [jl, time] = k.split(' ');
+    const d = new Date();
+    d.setDate(d.getDate() + +jl);
+    const day = `${DAYS_FR[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    const lines = RESAS.filter((r) => !cancelled.has(r.id) && `${r.jl} ${r.time}` === k)
+      .map(
+        (r) =>
+          `<div class="col-12 col-xs-12 " style=""><a href="depart-suppression.php?id=${r.id}&amp;p=${r.p}" onclick="return confirm('Supprimer ce départ ?');" class="btn btn-light btn-sm"><font color="red"><i class="far fa-trash-alt"></i></font></a> 1 Tour - ${r.name} &nbsp; &nbsp;</div>`,
+      )
+      .join('');
+    return `<div class="row"><div class="col-12 col-xs-12 " style="border-bottom: solid 1px #dee2e6;"><b>${day} à ${time}</b></div>${lines}</div>`;
+  });
+  return `<html><body><a href='logout-2.php'>Déconnexion</a>${blocks.join('')}</body></html>`;
+}
+
 const plain = (s: string) =>
   s
     .replace(/&eacute;/g, 'é')
@@ -54,7 +81,8 @@ export function planningPage(p: number, jl: number): string {
   const rows: string[] = [];
   for (let m = 8 * 60 + 50; m <= 15 * 60 + 6; m += 8) {
     const h = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-    const r = rnd();
+    const here = RESAS.filter((x) => x.p === p && x.jl === jl && x.time === h);
+    const r = here.length ? 1 : rnd();
     let taken = Math.floor(rnd() * 5);
     const names: string[] = [];
     if (r < 0.15) taken = 4;
@@ -63,9 +91,11 @@ export function planningPage(p: number, jl: number): string {
         names.push(
           rnd() < 0.3 ? FRIENDS[Math.floor(rnd() * FRIENDS.length)] : OTHERS[Math.floor(rnd() * OTHERS.length)],
         );
-    if (p === 1 && ((jl === 2 && h === '12:18') || (jl === 4 && h === '10:34'))) {
-      taken = Math.max(taken, 2);
-      names.splice(0, 2, `${DEMO_ME.last} ${DEMO_ME.first}`, FRIENDS[0]);
+    if (here.length) {
+      // à J+4 Léa joue aussi, mais c'est elle qui m'a inscrit : elle n'est pas dans mes lignes
+      const ins = [...here.filter((x) => !cancelled.has(x.id)).map((x) => x.name), ...(jl === 4 ? [FRIENDS[0]] : [])];
+      names.splice(0, names.length, ...ins);
+      taken = ins.length;
     }
     const label =
       r < 0.15
@@ -95,6 +125,12 @@ export async function demoRequest(path: string, body?: string): Promise<string> 
   if (path.startsWith('logout-2.php')) logged = false;
   if (!logged) return PUBLIC;
   if (path.includes('aff=mes-infos')) return accountPage();
+  if (path === 'index.php') return homePage();
+  const cancel = path.match(/depart-suppression\.php\?id=(\w+)/);
+  if (cancel) {
+    cancelled.add(cancel[1]);
+    return homePage();
+  }
   const all = FRIENDS.concat(MEMBERS.map((m) => plain(m.value)));
   const term = path.match(/caisse-ajax_client\.php.*term=([^&]*)/);
   if (term) {
