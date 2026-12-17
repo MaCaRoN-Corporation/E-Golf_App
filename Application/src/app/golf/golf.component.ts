@@ -6,19 +6,22 @@ import '@ui-sdk/web/segmented-control';
 import '@ui-sdk/web/tabs';
 
 import { Bio, BioError } from '../site/bio';
-import type { Account, Member, Player, Slot } from '../site/site';
+import type { Account, Member, Player, ResaLine, Slot } from '../site/site';
 import { COURSES, DAYS, SITE, SessionLost, Site, firstName, sameName } from '../site/site';
 
 import type { Weather } from './weather';
 import { loadWeather } from './weather';
 
-/** Un de mes départs, retrouvé en lisant la grille (mon nom figure parmi les inscrits). */
+/** Un de mes départs : « Mes réservations » du site, complété par la grille (les autres joueurs). */
 interface Mine {
   jl: number;
+  p: number;
   course: string;
   time: string;
   /** Les autres joueurs du créneau. */
   players: Player[];
+  /** Mes lignes annulables (moi + ceux que j'ai inscrits) ; vide si lu seulement dans la grille. */
+  lines: ResaLine[];
 }
 type Sheet = { api: { open(): void; close(): void } } & HTMLElement;
 
@@ -57,6 +60,10 @@ export class GolfComponent {
   protected readonly account = signal<Account | null>(null);
   /** Grilles lues : clé « p-jl ». */
   protected readonly grids = signal(new Map<string, Slot[]>());
+  /** « Mes réservations » lues sur le site ; null si la page n'a pas pu être lue (on retombe sur la grille). */
+  protected readonly resas = signal<ResaLine[] | null>(null);
+  protected readonly confirmCancel = signal('');
+  protected readonly resaErr = signal('');
   protected readonly loadErr = signal('');
   protected readonly weather = signal<Weather | null>(null);
   protected readonly tab = signal('home');
@@ -93,15 +100,31 @@ export class GolfComponent {
   /** Identifiants gardés le temps de répondre à « Déverrouiller avec ton empreinte ? », puis oubliés. */
   private pending: { username: string; password: string } | null = null;
 
-  /** Mes départs : les créneaux où mon nom figure, triés par date. */
+  /** Mes départs, triés par date : « Mes réservations » du site, sinon les créneaux de la grille où mon nom figure. */
   protected readonly mine = computed<Mine[]>(() => {
     const me = this.account()?.full ?? '';
+    const others = (p: number, jl: number, time: string) =>
+      (
+        this.grids()
+          .get(`${p}-${jl}`)
+          ?.find((s) => s.time === time)?.players ?? []
+      ).filter((x) => !sameName(x.name, me));
+    const name = (p: number) => COURSES.find((c) => c.p === p)?.name ?? '';
     const out: Mine[] = [];
-    for (const jl of this.days)
-      for (const c of COURSES)
-        for (const s of this.grids().get(`${c.p}-${jl}`) ?? [])
-          if (s.players.some((p) => sameName(p.name, me)))
-            out.push({ jl, course: c.name, time: s.time, players: s.players.filter((p) => !sameName(p.name, me)) });
+    const lines = this.resas();
+    if (lines)
+      for (const l of lines) {
+        const jl = Math.round((l.date.getTime() - dayOf(0).getTime()) / 86400000);
+        const m = out.find((x) => x.p === l.p && x.jl === jl && x.time === l.time);
+        if (m) m.lines.push(l);
+        else out.push({ jl, p: l.p, course: name(l.p), time: l.time, players: others(l.p, jl, l.time), lines: [l] });
+      }
+    else
+      for (const jl of this.days)
+        for (const c of COURSES)
+          for (const s of this.grids().get(`${c.p}-${jl}`) ?? [])
+            if (s.players.some((p) => sameName(p.name, me)))
+              out.push({ jl, p: c.p, course: c.name, time: s.time, players: others(c.p, jl, s.time), lines: [] });
     const soon = new Date(Date.now() - 30 * 60000);
     return out.filter((m) => this.when(m) > soon).sort((a, b) => a.jl - b.jl || a.time.localeCompare(b.time));
   });
@@ -297,6 +320,9 @@ export class GolfComponent {
     this.loadErr.set('');
     try {
       this.account.set(await Site.account());
+      this.resas.set(
+        await Site.reservations().catch((e: unknown) => (e instanceof SessionLost ? Promise.reject(e) : null)),
+      );
     } catch (e) {
       if (this.lost(e)) return;
       this.loadErr.set(errText(e));
@@ -421,6 +447,8 @@ export class GolfComponent {
   }
   protected openResa(m: Mine): void {
     this.resa.set(m);
+    this.confirmCancel.set('');
+    this.resaErr.set('');
     this.resaSheet()?.nativeElement.api.open();
   }
   protected openMates(): void {
@@ -432,6 +460,38 @@ export class GolfComponent {
     this.members.set(null);
     this.profErr.set('');
     this.addSheet()?.nativeElement.api.open();
+  }
+
+  // ---------- Annuler un départ ----------
+  protected isMe(name: string): boolean {
+    return sameName(name, this.account()?.full ?? '');
+  }
+  /** Deux appuis, comme la confirmation du site ; puis on relit « Mes réservations » et la grille du jour. */
+  protected async cancelLine(m: Mine, l: ResaLine): Promise<void> {
+    clearTimeout(this.rmTimer);
+    if (this.confirmCancel() !== l.id) {
+      this.confirmCancel.set(l.id);
+      buzz(5);
+      this.rmTimer = setTimeout(() => this.confirmCancel.set(''), 3000);
+      return;
+    }
+    this.confirmCancel.set('');
+    if (this.saving()) return;
+    this.saving.set(true);
+    this.resaErr.set('');
+    try {
+      this.resas.set(await Site.cancel(l));
+      buzz([10, 40, 10]);
+      const fresh = await Site.slots(m.p, m.jl).catch(() => null);
+      if (fresh) this.grids.update((g) => new Map(g).set(`${m.p}-${m.jl}`, fresh));
+      const still = this.mine().find((x) => x.p === m.p && x.jl === m.jl && x.time === m.time);
+      if (still && !this.isMe(l.name)) this.resa.set(still);
+      else this.resaSheet()?.nativeElement.api.close();
+    } catch (e) {
+      if (!this.lost(e)) this.resaErr.set(`${errText(e)}.`);
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   // ---------- Profil : écritures sur le site (chacune relue pour vérifier) ----------

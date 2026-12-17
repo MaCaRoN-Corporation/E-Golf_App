@@ -429,7 +429,30 @@
             </li>
           }
         </ul>
-        <a class="cta link" [href]="site">Annuler sur le site</a>
+        @if (r.lines.length) {
+          <p class="section">Annuler</p>
+          <ul class="mates" aria-label="Annuler">
+            @for (l of r.lines; track l.id) {
+              <li>
+                <span>{{ isMe(l.name) ? 'Ma place' : l.name }}</span><button
+                  type="button"
+                  [disabled]="saving()"
+                  [style.color]="confirmCancel() === l.id ? 'var(--red)' : null"
+                  [attr.aria-label]="
+                    (confirmCancel() === l.id ? 'Confirmer : annuler ' : 'Annuler ') +
+                    (isMe(l.name) ? 'ma place' : 'la place de ' + l.name)
+                  "
+                  (click)="cancelLine(r, l)"
+                >
+                  {{ confirmCancel() === l.id ? 'Confirmer' : 'Annuler' }}
+                </button>
+              </li>
+            }
+          </ul>
+          <p class="err" role="alert">{{ resaErr() }}</p>
+        } @else {
+          <a class="cta link" [href]="site">Annuler sur le site</a>
+        }
       }
     </ui-drawer-content>
   </ui-drawer>

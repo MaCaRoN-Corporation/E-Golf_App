@@ -44,6 +44,18 @@ export interface Member {
   id: string;
 }
 
+/**
+ * Une ligne de « Mes réservations » (accueil du site) : une par personne que J'AI inscrite,
+ * ou seulement la mienne si quelqu'un d'autre m'a inscrit. `id` sert à l'annuler.
+ */
+export interface ResaLine {
+  id: string;
+  p: number;
+  date: Date;
+  time: string;
+  name: string;
+}
+
 export const COURSES = [
   { p: 1, name: '9 trous' },
   { p: 2, name: 'FootGolf' },
@@ -135,6 +147,32 @@ export function parseMembers(text: string): Member[] {
     .filter((m) => m.name && /^\w+$/.test(m.id));
 }
 
+/**
+ * Bloc « Mes réservations » (relevé le 16/12/2026) :
+ * `<b>Samedi 19/12/2026 à 12:18</b>` puis, par ligne, `<a href="depart-suppression.php?id=…&p=1">🗑</a> 1 Tour - NOM Prénom`.
+ */
+export function parseReservations(html: string): ResaLine[] {
+  const d = doc(html);
+  const out: ResaLine[] = [];
+  let date: Date | null = null;
+  let time = '';
+  const walk = d.createTreeWalker(d.body, 1 /* éléments */);
+  for (let n = walk.nextNode() as Element | null; n; n = walk.nextNode() as Element | null) {
+    const when = n.tagName === 'B' && clean(n.textContent).match(/(\d{2})\/(\d{2})\/(\d{4}) \S+ (\d{1,2}):(\d{2})/);
+    if (when) {
+      date = new Date(+when[3], +when[2] - 1, +when[1]);
+      time = `${when[4].padStart(2, '0')}:${when[5]}`;
+    }
+    const del =
+      n.tagName === 'A' && (n.getAttribute('href') ?? '').match(/depart-suppression\.php\?id=(\w+)&(?:amp;)?p=(\d+)/);
+    if (del && date) {
+      const name = clean(n.parentElement?.textContent).match(/-\s*(.+)$/)?.[1] ?? '';
+      out.push({ id: del[1], p: +del[2], date, time, name: tidyName(name) });
+    }
+  }
+  return out;
+}
+
 /** Compare deux noms sans tenir compte des accents, des majuscules ni de l'ordre des mots. */
 export function sameName(a: string, b: string): boolean {
   const key = (s: string) =>
@@ -216,6 +254,10 @@ export const Site = {
     return parsePlanning(await page(`index.php?aff=planning&p=${p}&jl=${jl}`));
   },
 
+  async reservations(): Promise<ResaLine[]> {
+    return parseReservations(await page('index.php'));
+  },
+
   // ---------- Écritures : chacune est relue sur « Mon compte » pour vérifier que le site l'a prise ----------
   /** Membres dont « NOM Prénom » commence par `term` (le site ne cherche que depuis le début). */
   async searchMembers(term: string): Promise<Member[]> {
@@ -242,6 +284,16 @@ export const Site = {
     const a = await Site.account();
     if (a.friends.some((f) => sameName(f, name))) throw new Error("Le site n'a pas retiré ce partenaire");
     return a;
+  },
+  /** Annule une ligne de réservation (comme la corbeille du site, après sa confirmation). */
+  async cancel(line: ResaLine): Promise<ResaLine[]> {
+    if (!/^\w+$/.test(line.id)) throw new Error('Réservation inconnue');
+    await page(`depart-suppression.php?id=${line.id}&p=${line.p}`).catch((e: unknown) => {
+      if (e instanceof SessionLost) throw e;
+    });
+    const left = await Site.reservations();
+    if (left.some((l) => l.id === line.id)) throw new Error("Le site n'a pas annulé ce départ");
+    return left;
   },
   /**
    * Visibilité : même formulaire que « Enregistrer » sur le site, mots de passe laissés vides
