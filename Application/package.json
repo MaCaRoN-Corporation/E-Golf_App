@@ -32,6 +32,7 @@
     "@capacitor/haptics": "9.0.0",
     "@capacitor/keyboard": "9.0.0",
     "@capacitor/status-bar": "9.0.2",
+    "@capgo/capacitor-native-biometric": "9.0.1",
     "@fontsource/instrument-serif": "5.3.1",
     "@fontsource/inter": "5.3.2",
     "@ui-sdk/core": "0.1.0-beta.25",

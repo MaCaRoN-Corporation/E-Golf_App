@@ -1,3 +1,4 @@
+import { failKind } from './bio';
 import { accountPage, planningPage } from './demo';
 import { isLoggedIn, latin1Form, parseAccount, parsePlanning, sameName, tidyName } from './site';
 
@@ -61,5 +62,13 @@ describe('site', () => {
 
   it('encode le formulaire de connexion en ISO-8859-1', () => {
     expect(latin1Form({ nom: 'Lefèvre', passwd: 'a&b c' })).toBe('nom=Lef%E8vre&passwd=a%26b%20c');
+  });
+
+  it("classe les erreurs d'empreinte : fenêtre fermée = réessayer, empreintes changées = relier", () => {
+    expect(failKind('16')).toBe('retry');
+    expect(failKind(10)).toBe('retry');
+    expect(failKind('4')).toBe('locked');
+    expect(failKind('21')).toBe('reset');
+    expect(failKind(undefined)).toBe('other');
   });
 });

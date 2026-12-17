@@ -5,6 +5,7 @@ import '@ui-sdk/web/drawer';
 import '@ui-sdk/web/segmented-control';
 import '@ui-sdk/web/tabs';
 
+import { Bio, BioError } from '../site/bio';
 import type { Account, Player, Slot } from '../site/site';
 import { COURSES, DAYS, SITE, SessionLost, Site, firstName, sameName } from '../site/site';
 
@@ -44,7 +45,14 @@ const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : '
 })
 export class GolfComponent {
   // ---------- État ----------
-  protected readonly state = signal<'boot' | 'offline' | 'login' | 'app'>('boot');
+  protected readonly state = signal<'boot' | 'offline' | 'login' | 'bio' | 'unlock' | 'app'>('boot');
+  /** Empreinte : utilisable sur ce téléphone, liée (identifiants chiffrés présents), lecture en cours. */
+  protected readonly bioCan = signal(false);
+  protected readonly bioOn = signal(false);
+  protected readonly scanning = signal(false);
+  protected readonly unlockMsg = signal('');
+  /** Connexion demandée depuis le Profil pour lier l'empreinte (on peut revenir à l'app). */
+  protected readonly relink = signal(false);
   protected readonly loginErr = signal('');
   protected readonly busy = signal(false);
   protected readonly account = signal<Account | null>(null);
@@ -75,6 +83,8 @@ export class GolfComponent {
   private readonly matesSheet = viewChild<ElementRef<Sheet>>('matesSheet');
   private lastLoad = 0;
   private holdTimer?: ReturnType<typeof setTimeout>;
+  /** Identifiants gardés le temps de répondre à « Déverrouiller avec ton empreinte ? », puis oubliés. */
+  private pending: { username: string; password: string } | null = null;
 
   /** Mes départs : les créneaux où mon nom figure, triés par date. */
   protected readonly mine = computed<Mine[]>(() => {
@@ -112,6 +122,9 @@ export class GolfComponent {
   // ---------- Accès ----------
   protected async boot(): Promise<void> {
     this.state.set('boot');
+    this.bioCan.set(await Bio.available());
+    this.bioOn.set(this.bioCan() && (await Bio.saved()));
+    if (this.bioOn()) return this.unlock();
     try {
       if (await Site.isLoggedIn()) await this.enter();
       else this.state.set('login');
@@ -131,6 +144,12 @@ export class GolfComponent {
     try {
       if (await Site.login(id, pw)) {
         f.reset();
+        const c = { username: id, password: pw };
+        if (this.bioCan() && (this.relink() || this.bioOn())) await this.saveBio(c);
+        else if (this.bioCan()) {
+          this.pending = c;
+          return this.state.set('bio');
+        }
         await this.enter();
       } else this.loginErr.set('Le site a refusé ces identifiants.');
     } catch (err) {
@@ -141,15 +160,109 @@ export class GolfComponent {
   }
 
   private async enter(): Promise<void> {
+    this.relink.set(false);
+    this.tab.set('home');
     this.state.set('app');
     await this.load();
+  }
+
+  // ---------- Empreinte ----------
+  /** Chiffre les identifiants avec une clé que seule l'empreinte ouvre (fenêtre Android). */
+  private async saveBio(c: { username: string; password: string }): Promise<void> {
+    try {
+      await Bio.save(c);
+      this.bioOn.set(true);
+      buzz();
+    } catch {
+      // refusé ou fermé : on continue sans empreinte, réactivable dans le Profil
+    }
+  }
+  protected async bioYes(): Promise<void> {
+    if (this.pending) await this.saveBio(this.pending);
+    this.pending = null;
+    await this.enter();
+  }
+  protected async bioNo(): Promise<void> {
+    this.pending = null;
+    await this.enter();
+  }
+
+  /**
+   * Déverrouillage : l'empreinte ouvre les identifiants chiffrés ; si le site a oublié la session, l'app se reconnecte seule.
+   * Fenêtre fermée ou doigt non reconnu : on reste ici (rien ne s'ouvre tout seul), avec « Réessayer » et le mot de passe.
+   */
+  protected async unlock(): Promise<void> {
+    if (this.scanning()) return;
+    this.state.set('unlock');
+    this.scanning.set(true);
+    this.unlockMsg.set('Pose ton doigt sur le capteur');
+    let c;
+    try {
+      c = await Bio.get();
+    } catch (e) {
+      this.scanning.set(false);
+      const kind = e instanceof BioError ? e.kind : 'other';
+      if (kind === 'reset') {
+        await Bio.forget();
+        this.bioOn.set(false);
+        this.loginErr.set('Ton empreinte a changé sur le téléphone : entre ton mot de passe pour la lier à nouveau.');
+        return this.state.set('login');
+      }
+      this.unlockMsg.set(
+        kind === 'locked'
+          ? "Trop d'essais : utilise le mot de passe, ou réessaie dans 30 secondes."
+          : kind === 'retry'
+            ? "Empreinte non lue. Touche l'icône pour réessayer."
+            : "L'empreinte ne répond pas. Utilise le mot de passe.",
+      );
+      return;
+    }
+    this.unlockMsg.set('Connexion…');
+    try {
+      if ((await Site.isLoggedIn()) || (await Site.login(c.username, c.password))) await this.enter();
+      else {
+        await Bio.forget();
+        this.bioOn.set(false);
+        this.loginErr.set('Le site a refusé ton mot de passe enregistré (il a peut-être changé) : reconnecte-toi.');
+        this.state.set('login');
+      }
+    } catch {
+      this.state.set('offline');
+    } finally {
+      this.scanning.set(false);
+    }
+  }
+  protected usePassword(): void {
+    this.loginErr.set('');
+    this.state.set('login');
+  }
+
+  /** Profil : délier efface les identifiants chiffrés ; lier redemande le mot de passe (l'app ne le garde jamais en clair). */
+  protected async toggleBio(): Promise<void> {
+    if (this.bioOn()) {
+      await Bio.forget();
+      this.bioOn.set(false);
+      buzz();
+      return;
+    }
+    this.relink.set(true);
+    this.loginErr.set('');
+    this.state.set('login');
+  }
+  protected cancelRelink(): void {
+    this.relink.set(false);
+    this.tab.set('home');
+    this.state.set('app');
   }
 
   /** La session a expiré : retour à l'écran de connexion. */
   private lost(e: unknown): boolean {
     if (!(e instanceof SessionLost)) return false;
-    this.loginErr.set('Le site a fermé ta session : reconnecte-toi.');
-    this.state.set('login');
+    if (this.bioOn()) void this.unlock();
+    else {
+      this.loginErr.set('Le site a fermé ta session : reconnecte-toi.');
+      this.state.set('login');
+    }
     return true;
   }
 
@@ -161,6 +274,8 @@ export class GolfComponent {
     } catch {
       // hors ligne : les cookies sont quand même effacés
     }
+    await Bio.forget();
+    this.bioOn.set(false);
     this.account.set(null);
     this.grids.set(new Map());
     this.loginErr.set('');
@@ -355,6 +470,7 @@ export class GolfComponent {
   private back(): void {
     const open = document.querySelector('ui-drawer-content:not([hidden])')?.closest('ui-drawer') as Sheet | null;
     if (open) open.api.close();
+    else if (this.state() === 'login' && this.relink()) this.cancelRelink();
     else if (this.state() === 'app' && this.tab() !== 'home') this.goTab('home');
     else void App.exitApp();
   }
