@@ -31,11 +31,19 @@ export interface Account {
   wallet: string;
   carnets: string;
   friends: string[];
+  /** Lien de retrait de chaque partenaire (`clients_amis-del.php?td=…`), par nom. */
+  friendTd: Record<string, string>;
   /** liste_rouge du site : 1 = personne, 2 = mes amis, 0 = tout le monde. */
   visibility: '0' | '1' | '2' | null;
 }
 
 /** Parcours du site : p=1 « 9 trous », p=2 « FootGolf ». */
+/** Membre trouvé par l'autocomplétion du site, à ajouter en partenaire. */
+export interface Member {
+  name: string;
+  id: string;
+}
+
 export const COURSES = [
   { p: 1, name: '9 trous' },
   { p: 2, name: 'FootGolf' },
@@ -93,6 +101,16 @@ export function parseAccount(html: string): Account {
   const v = after(/Date de validit\S* : (\d{2}\/\d{2}\/\d{4})/);
   const [dd, mm, yy] = v.split('/').map(Number);
   const checked = d.querySelector<HTMLInputElement>('input[name=liste_rouge][checked]')?.value;
+  const mates = [...d.querySelectorAll('#listeamis td')]
+    .map((td) => ({
+      name: tidyName(td.textContent ?? ''),
+      td:
+        td
+          .querySelector('a[href*="clients_amis-del.php"]')
+          ?.getAttribute('href')
+          ?.match(/td=(\w+)/)?.[1] ?? '',
+    }))
+    .filter((m) => m.name && m.td);
   return {
     first: firstName(full),
     full,
@@ -100,12 +118,21 @@ export function parseAccount(html: string): Account {
     validity: v ? new Date(yy, mm - 1, dd) : null,
     wallet: after(/porte-monnaie \S+ : ([\d\s,.]+)\s?€/i).replace(/\s/g, ''),
     carnets: after(/gratuit\S* et carnets :(.*?)Liste d'amis/i),
-    friends: [...d.querySelectorAll('#listeamis td')]
-      .filter((td) => td.querySelector('a[href*="clients_amis-del.php"]'))
-      .map((td) => tidyName(td.textContent ?? ''))
-      .filter(Boolean),
+    friends: mates.map((m) => m.name),
+    friendTd: Object.fromEntries(mates.map((m) => [m.name, m.td])),
     visibility: checked === '0' || checked === '1' || checked === '2' ? checked : null,
   };
+}
+
+/**
+ * Réponse de l'autocomplétion du site : JSON `[{value: "NOM Pr&eacute;nom ", id}]`, ou `null` si rien.
+ * Les accents arrivent en entités HTML : on les décode.
+ */
+export function parseMembers(text: string): Member[] {
+  const list = JSON.parse(text) as { value?: string; id?: string }[] | null;
+  return (list ?? [])
+    .map((m) => ({ name: tidyName(clean(doc(m.value ?? '').body.textContent)), id: String(m.id ?? '') }))
+    .filter((m) => m.name && /^\w+$/.test(m.id));
 }
 
 /** Compare deux noms sans tenir compte des accents, des majuscules ni de l'ordre des mots. */
@@ -187,5 +214,43 @@ export const Site = {
   },
   async slots(p: number, jl: number): Promise<Slot[]> {
     return parsePlanning(await page(`index.php?aff=planning&p=${p}&jl=${jl}`));
+  },
+
+  // ---------- Écritures : chacune est relue sur « Mon compte » pour vérifier que le site l'a prise ----------
+  /** Membres dont « NOM Prénom » commence par `term` (le site ne cherche que depuis le début). */
+  async searchMembers(term: string): Promise<Member[]> {
+    const text = await request(`caisse-ajax_client.php?sans_ajout=1&ajoutlicence=0&term=${encodeURIComponent(term)}`);
+    try {
+      return parseMembers(text);
+    } catch {
+      if (!isLoggedIn(text)) throw new SessionLost();
+      throw new Error('Réponse inattendue du site');
+    }
+  },
+  async addFriend(m: Member): Promise<Account> {
+    if (!/^\w+$/.test(m.id)) throw new Error('Membre inconnu');
+    await request('clients_amis.php', latin1Form({ autocompletenom: m.name, autocompletenumcli: m.id }));
+    const a = await Site.account();
+    if (!a.friends.some((f) => sameName(f, m.name))) throw new Error("Le site n'a pas ajouté ce partenaire");
+    return a;
+  },
+  async removeFriend(name: string, td: string): Promise<Account> {
+    if (!/^\w+$/.test(td)) throw new Error('Partenaire inconnu');
+    await page(`clients_amis-del.php?td=${td}`).catch((e: unknown) => {
+      if (e instanceof SessionLost) throw e; // autre réponse (redirection…) : on juge sur « Mon compte »
+    });
+    const a = await Site.account();
+    if (a.friends.some((f) => sameName(f, name))) throw new Error("Le site n'a pas retiré ce partenaire");
+    return a;
+  },
+  /**
+   * Visibilité : même formulaire que « Enregistrer » sur le site, mots de passe laissés vides
+   * comme quand on ne clique pas « Modifier » (le site ne les change alors pas).
+   */
+  async setVisibility(v: '0' | '1' | '2'): Promise<Account> {
+    await request('index.php', latin1Form({ aff: 'mes-infos', nmdp: '', nmdp2: '', valide: '1', liste_rouge: v }));
+    const a = await Site.account();
+    if (a.visibility !== v) throw new Error("Le site n'a pas enregistré ce choix");
+    return a;
   },
 };

@@ -18,7 +18,12 @@
     <section class="gate" aria-labelledby="gl-t">
       <div class="gate-in">
         <p class="kicker">Golf du Fort</p>
-        <h1 id="gl-t">Connexion</h1>
+        <h1 id="gl-t">{{ relink() ? 'Lier ton empreinte' : 'Connexion' }}</h1>
+        @if (relink()) {
+          <p class="sub">
+            Entre ton mot de passe une fois : il sera chiffré sur ce téléphone, ouvert par ton empreinte.
+          </p>
+        }
         <form novalidate (submit)="login($event)">
           <label class="field"
             ><span>Nom de famille ou identifiant</span
@@ -31,13 +36,71 @@
           <p class="err" role="alert">{{ loginErr() }}</p>
           <button class="cta" type="submit" [disabled]="busy()">{{ busy() ? 'Connexion…' : 'Se connecter' }}</button>
         </form>
+        @if (relink()) {
+          <button class="ghost" type="button" (click)="cancelRelink()">Annuler</button>
+        }
         <p class="fine foot">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="5" y="11" width="14" height="9" rx="2" />
             <path d="M8 11V8a4 4 0 0 1 8 0v3" />
           </svg>
-          Mot de passe jamais enregistré sur le téléphone
+          {{
+            bioCan()
+              ? 'Mot de passe chiffré sur ce téléphone si tu actives l’empreinte'
+              : 'Mot de passe jamais enregistré sur le téléphone'
+          }}
         </p>
+      </div>
+    </section>
+  }
+  @case ('bio') {
+    <section class="gate" aria-labelledby="gb-t">
+      <div class="gate-in center">
+        <span class="fp">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 11v3a8 8 0 0 1-1.6 4.8" />
+            <path d="M8.5 7.6A5 5 0 0 1 17 11v2.5a12 12 0 0 1-.7 4" />
+            <path d="M7 11a5 5 0 0 1 .4-2" />
+            <path d="M5 18.5A9 9 0 0 0 7 13v-2a5 5 0 0 1 0-.4" />
+            <path d="M4.3 6.8A9 9 0 0 1 21 11v1" />
+            <path d="M9.5 21a12 12 0 0 0 1.5-5" />
+            <path d="M14 16.5a16 16 0 0 1-1 4.5" />
+          </svg>
+        </span>
+        <h1 id="gb-t">Déverrouiller avec ton empreinte ?</h1>
+        <p class="sub">
+          Plus rapide que le mot de passe, qui sera chiffré sur ce téléphone. Tu pourras l'enlever dans le Profil.
+        </p>
+        <button class="cta" type="button" (click)="bioYes()">Utiliser mon empreinte</button>
+        <button class="ghost" type="button" (click)="bioNo()">Pas maintenant</button>
+      </div>
+    </section>
+  }
+  @case ('unlock') {
+    <section class="gate" id="gateUnlock" aria-labelledby="gu-t">
+      <div class="gate-in center">
+        <p class="kicker">Golf du Fort</p>
+        <h1 id="gu-t">Bon retour</h1>
+        <button
+          class="fp big"
+          type="button"
+          aria-label="Déverrouiller avec l'empreinte"
+          [attr.data-scan]="scanning() ? '' : null"
+          [disabled]="scanning()"
+          (click)="unlock()"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 11v3a8 8 0 0 1-1.6 4.8" />
+            <path d="M8.5 7.6A5 5 0 0 1 17 11v2.5a12 12 0 0 1-.7 4" />
+            <path d="M7 11a5 5 0 0 1 .4-2" />
+            <path d="M5 18.5A9 9 0 0 0 7 13v-2a5 5 0 0 1 0-.4" />
+            <path d="M4.3 6.8A9 9 0 0 1 21 11v1" />
+            <path d="M9.5 21a12 12 0 0 0 1.5-5" />
+            <path d="M14 16.5a16 16 0 0 1-1 4.5" />
+          </svg>
+        </button>
+        <p class="sub" role="status">{{ unlockMsg() }}</p>
+        <button class="ghost" type="button" (click)="usePassword()">Utiliser le mot de passe</button>
       </div>
     </section>
   }
@@ -248,13 +311,33 @@
             }
           </span>
           <span class="count">{{ plural(account()?.friends?.length ?? 0, 'partenaire') }}</span><span class="go"
-            >Voir</span
+            >Gérer</span
           >
         </button>
-        <div class="kv" style="margin-top: 8px">
-          <span>Qui voit mon profil</span><span>{{ account()?.visibility ? vis[account()!.visibility!] : '' }}</span>
-        </div>
-        <a class="kv" [href]="site"><span>Mot de passe, visibilité</span><span class="go">Sur le site</span></a>
+        <p class="section" id="vis-l">Qui voit mon profil</p>
+        @if (account(); as a) {
+          <!-- Site : liste_rouge 1 = liste rouge, 2 = amis uniquement, 0 = tout le monde -->
+          <ui-segmented-control
+            class="course vis"
+            #visSeg
+            aria-labelledby="vis-l"
+            [attr.default-value]="a.visibility ?? '0'"
+            [attr.aria-busy]="saving()"
+            (valuechange)="pickVis($event)"
+          >
+            <ui-segmented-control-indicator></ui-segmented-control-indicator>
+            <ui-segmented-control-item value="1">Personne</ui-segmented-control-item>
+            <ui-segmented-control-item value="2">Mes amis</ui-segmented-control-item>
+            <ui-segmented-control-item value="0">Tout le monde</ui-segmented-control-item>
+          </ui-segmented-control>
+        }
+        <p class="err" role="alert">{{ profErr() }}</p>
+        @if (bioCan()) {
+          <button class="kv" type="button" (click)="toggleBio()">
+            <span>Empreinte digitale</span><span class="go">{{ bioOn() ? 'Désactiver' : 'Activer' }}</span>
+          </button>
+        }
+        <a class="kv" [href]="site"><span>Mot de passe</span><span class="go">Sur le site</span></a>
         <button
           class="logout"
           type="button"
@@ -357,14 +440,70 @@
     <ui-drawer-content initial-focus="content" hidden>
       <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
       <ui-drawer-title>Partenaires</ui-drawer-title>
+      <button class="seat add" type="button" (click)="openAdd()">
+        <span class="ball"></span><span>Ajouter un partenaire</span>
+      </button>
+      <p class="err" role="alert">{{ profErr() }}</p>
       <ul class="mates" aria-label="Mes partenaires">
         @for (f of account()?.friends ?? []; track f) {
           <li>
-            <span>{{ f }}</span>
+            <span>{{ f }}</span><button
+              type="button"
+              [disabled]="saving()"
+              [attr.aria-label]="(confirmRm() === f ? 'Confirmer le retrait de ' : 'Retirer ') + f"
+              [style.color]="confirmRm() === f ? 'var(--red)' : null"
+              (click)="removeMate(f)"
+            >
+              {{ confirmRm() === f ? 'Confirmer' : 'Retirer' }}
+            </button>
           </li>
         }
       </ul>
-      <p class="hint">Pour en ajouter ou en retirer, passe par le site.</p>
+    </ui-drawer-content>
+  </ui-drawer>
+
+  <ui-drawer side="bottom" #addSheet>
+    <ui-drawer-backdrop hidden></ui-drawer-backdrop>
+    <ui-drawer-content initial-focus="content" hidden>
+      <ui-drawer-handle><button type="button" aria-label="Glisser vers le bas pour fermer"></button></ui-drawer-handle>
+      <ui-drawer-title>Ajouter</ui-drawer-title>
+      <label class="search"
+        ><span class="sr-only">Chercher un membre du club</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="m16 16 4 4" />
+        </svg>
+        <input
+          type="search"
+          placeholder="Nom de famille"
+          autocomplete="off"
+          autocapitalize="characters"
+          enterkeyhint="search"
+          (input)="searchMembers($event)"
+      /></label>
+      <p class="err" role="alert">{{ profErr() }}</p>
+      <ul class="mates" aria-live="polite" aria-label="Membres trouvés">
+        @for (m of members() ?? []; track m.id) {
+          <li>
+            <span>{{ m.name }}</span><button
+              class="plus"
+              type="button"
+              [disabled]="saving()"
+              [attr.aria-label]="'Ajouter ' + m.name"
+              (click)="addMate(m)"
+            >
+              Ajouter
+            </button>
+          </li>
+        } @empty {
+          @if (members()) {
+            <li><span class="hint">Aucun abonné trouvé</span></li>
+          }
+        }
+      </ul>
+      <p class="hint">
+        Tape le début du nom de famille : le site ne cherche pas par prénom. Abonnés du club seulement.
+      </p>
     </ui-drawer-content>
   </ui-drawer>
 }
