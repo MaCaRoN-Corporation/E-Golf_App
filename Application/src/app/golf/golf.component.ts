@@ -356,7 +356,7 @@ export class GolfComponent {
   }
 
   // ---------- Lecture du site ----------
-  /** Compte + les 10 jours de grille des deux parcours (4 requêtes à la fois, pour ménager le site). */
+  /** Compte + les 9 jours de grille des deux parcours (4 requêtes à la fois, pour ménager le site). */
   protected async load(): Promise<void> {
     this.lastLoad = Date.now();
     this.loadErr.set('');

@@ -70,8 +70,8 @@ export const COURSES = [
   { p: 1, name: '9 trous' },
   { p: 2, name: 'FootGolf' },
 ] as const;
-/** Le site ouvre la grille sur 10 jours (jl = 0 à 9). */
-export const DAYS = 10;
+/** Le site ouvre la grille sur 9 jours (jl = 0 à 8 : vérifié le 17/12/2026, jusqu'au 25). */
+export const DAYS = 9;
 
 // ---------- Lecture du HTML (fonctions pures, testées sur des pages réelles anonymisées) ----------
 
