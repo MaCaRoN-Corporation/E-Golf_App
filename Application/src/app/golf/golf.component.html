@@ -25,7 +25,8 @@
             ><input name="id" autocomplete="username" autocapitalize="characters" required
           /></label>
           <label class="field"
-            ><span>Mot de passe</span><input name="pw" type="password" autocomplete="current-password" required
+            ><span>Mot de passe, e-mail ou licence FFGolf</span
+            ><input name="pw" type="password" autocomplete="current-password" required
           /></label>
           <p class="err" role="alert">{{ loginErr() }}</p>
           <button class="cta" type="submit" [disabled]="busy()">{{ busy() ? 'Connexion…' : 'Se connecter' }}</button>
