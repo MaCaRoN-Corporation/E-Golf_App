@@ -535,13 +535,17 @@
       @if (resa(); as r) {
         <div class="head">
           <ui-drawer-title>Ton départ</ui-drawer-title>
-          <a class="calicon" [href]="calendarUrl(r)" aria-label="Ajouter à Google Agenda"
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
+          <button class="calicon" type="button" aria-label="Ajouter à mon agenda" (click)="toCalendar(r)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="4" y="5" width="16" height="15" rx="2" />
-              <path d="M4 10h16M9 3v4M15 3v4M12 13v4M10 15h4" /></svg
-          ></a>
+              <path d="M4 10h16M9 3v4M15 3v4M12 13v4M10 15h4" />
+            </svg>
+          </button>
         </div>
         <p class="sub">{{ dayLabel(r.jl) }} à {{ r.time }} · {{ r.course }}</p>
+        @if (calMsg()) {
+          <p class="sub cal-msg" role="status">{{ calMsg() }}</p>
+        }
         <ul aria-label="Joueurs du départ">
           <li><span>Toi</span><span></span></li>
           @for (p of r.players; track p.name + $index) {

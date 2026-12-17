@@ -1,6 +1,8 @@
 import type { ElementRef } from '@angular/core';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, signal, viewChild } from '@angular/core';
 import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { CapacitorCalendar } from '@ebarooni/capacitor-calendar';
 import '@ui-sdk/web/drawer';
 import '@ui-sdk/web/listbox';
 import '@ui-sdk/web/segmented-control';
@@ -54,6 +56,8 @@ const saveFreq = (names: string[]) => {
   for (const n of names) f[n] = (f[n] ?? 0) + 3;
   localStorage.setItem(FREQ_KEY, JSON.stringify(f));
 };
+/** Départs déjà mis dans l'agenda depuis ce téléphone (évite les doublons). */
+const CAL_KEY = 'eg-cal';
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Le site ne répond pas');
 
 @Component({
@@ -98,6 +102,7 @@ export class GolfComponent {
     group: Member[];
   } | null>(null);
   protected readonly bookErr = signal('');
+  protected readonly calMsg = signal('');
   protected readonly friendQ = signal('');
   /** Change à chaque ouverture du choix : recrée la liste pour qu'elle reparte sans sélection. */
   protected readonly friendKey = signal(0);
@@ -441,6 +446,45 @@ export class GolfComponent {
   }
 
   /** Lien Google Agenda : « Parcours de golf / de FootGolf », de l'heure pile à +1 h 30, à l'adresse du club. */
+  /**
+   * Dans l'app : l'événement va directement dans l'agenda du téléphone, avec les 5 rappels voulus
+   * (30 min, 1 h, 2 h, 3 h, 1 jour avant). Agenda refusé ou navigateur : lien Google Agenda (sans rappels).
+   */
+  protected async toCalendar(m: Mine): Promise<void> {
+    const key = `${dayOf(m.jl).toDateString()} ${m.time} ${m.p}`;
+    const done = JSON.parse(localStorage.getItem(CAL_KEY) ?? '[]') as string[];
+    if (done.includes(key)) {
+      this.calMsg.set('Déjà dans ton agenda.');
+      return;
+    }
+    if (Capacitor.isNativePlatform())
+      try {
+        if ((await CapacitorCalendar.requestFullCalendarAccess()).result === 'granted') {
+          const start = this.when(m).getTime();
+          await CapacitorCalendar.createEvent({
+            title: m.course === 'FootGolf' ? 'Parcours de FootGolf' : 'Parcours de golf',
+            startDate: start,
+            endDate: start + 90 * 60000,
+            location: ADDRESS,
+            description: this.calDetails(m),
+            alerts: [-30, -60, -120, -180, -1440],
+          });
+          localStorage.setItem(CAL_KEY, JSON.stringify([...done, key].slice(-40)));
+          buzz([10, 40, 10]);
+          this.calMsg.set('Ajouté à ton agenda, avec 5 rappels.');
+          return;
+        }
+      } catch {
+        // agenda indisponible : on passe par le lien
+      }
+    window.open(this.calendarUrl(m), '_blank', 'noopener');
+  }
+  private calDetails(m: Mine): string {
+    return (
+      `Départ ${m.course} à ${m.time}` +
+      (m.players.length ? `\nAvec ${andJoin(m.players.map((p) => p.name))}` : '\nSeul')
+    );
+  }
   protected calendarUrl(m: Mine): string {
     const z = (n: number) => String(n).padStart(2, '0');
     const at = (min: number) => {
@@ -453,9 +497,7 @@ export class GolfComponent {
       dates: `${at(0)}/${at(90)}`,
       ctz: 'Europe/Paris',
       location: ADDRESS,
-      details:
-        `Départ ${m.course} à ${m.time}` +
-        (m.players.length ? `\nAvec ${andJoin(m.players.map((p) => p.name))}` : '\nSeul'),
+      details: this.calDetails(m),
     });
     return `https://calendar.google.com/calendar/render?${q}`;
   }
@@ -498,6 +540,7 @@ export class GolfComponent {
   }
   protected openResa(m: Mine): void {
     this.resa.set(m);
+    this.calMsg.set('');
     this.confirmCancel.set('');
     this.resaErr.set('');
     this.resaSheet()?.nativeElement.api.open();

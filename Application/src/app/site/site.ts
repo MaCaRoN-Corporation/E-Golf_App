@@ -4,7 +4,7 @@ import { Capacitor, CapacitorCookies, CapacitorHttp } from '@capacitor/core';
  * Accès au site de réservation du club (NetGolf, PHP, pages en ISO-8859-1, session par cookie).
  * Seules des lectures vérifiées le 17/12/2026 sont branchées : connexion, grille des départs, « Mon compte ».
  * Les requêtes passent par le HTTP natif de Capacitor : la WebView ne peut pas appeler le site (CORS),
- * et le cookie de session reste dans le magasin de cookies d'Android, entre deux lancements.
+ * et le cookie de session reste dans le magasin de cookies d'Android, entre deux lancements (voir keepSession).
  */
 export const SITE = 'https://lefort.reservations-golf.fr/';
 
@@ -268,6 +268,23 @@ async function page(path: string): Promise<string> {
   return html;
 }
 
+/**
+ * Le site ne pose qu'un cookie de session (PHPSESSID, sans date) : Android l'efface quand l'app est tuée,
+ * d'où la reconnexion à chaque lancement. On le réécrit avec une date pour qu'il survive ;
+ * le site reste seul juge de sa validité (sinon : empreinte ou écran de connexion, comme avant).
+ */
+async function keepSession(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const id = (await CapacitorCookies.getCookies({ url: SITE }))['PHPSESSID'];
+    if (!id) return;
+    const expires = new Date(Date.now() + 30 * 86400000).toUTCString();
+    await CapacitorCookies.setCookie({ url: SITE, key: 'PHPSESSID', value: id, path: '/', expires });
+  } catch {
+    // sans conséquence : on se reconnectera au prochain lancement, comme avant
+  }
+}
+
 export const Site = {
   async isLoggedIn(): Promise<boolean> {
     return isLoggedIn(await request('index.php'));
@@ -276,7 +293,9 @@ export const Site = {
   async login(nom: string, passwd: string): Promise<boolean> {
     const form = { visonly: '', nom, passwd, souvenir: 'on', espace: '1', l: '', aff: '', id_produit: '' };
     await request('login-membres.php', latin1Form(form));
-    return Site.isLoggedIn(); // seule preuve fiable : la page suivante propose « déconnexion »
+    const ok = await Site.isLoggedIn(); // seule preuve fiable : la page suivante propose « déconnexion »
+    if (ok) await keepSession();
+    return ok;
   },
   async logout(): Promise<void> {
     try {
@@ -286,7 +305,9 @@ export const Site = {
     }
   },
   async account(): Promise<Account> {
-    return parseAccount(await page('index.php?aff=mes-infos'));
+    const a = parseAccount(await page('index.php?aff=mes-infos'));
+    void keepSession(); // à chaque lancement réussi, la date repart pour 30 jours
+    return a;
   },
   async slots(p: number, jl: number): Promise<Slot[]> {
     return parsePlanning(await page(`index.php?aff=planning&p=${p}&jl=${jl}`));
