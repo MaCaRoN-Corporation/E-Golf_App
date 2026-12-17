@@ -3,6 +3,8 @@ import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core';
 import type { AnimationItem } from 'lottie-web';
 
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+/** Fondu d'apparition du golfeur (ms), avant que le swing ne démarre. */
+const FADE_IN_MS = 900;
 /** Le golfeur frappe à l'image 26 : le zoom démarre juste après, quand la balle a quitté le sol. */
 const ZOOM_START = 29;
 const ZOOM_END = 44;
@@ -114,7 +116,15 @@ export class SplashComponent implements AfterViewInit, OnDestroy {
     anim.addEventListener('DOMLoaded', () => {
       const elements = (anim as unknown as { renderer: { elements: (LottieLayer | undefined)[] } }).renderer.elements;
       flyLayer = elements.find((el) => el?.data.nm === 'ballfly')?.layerElement;
-      anim.play();
+      // Le golfeur apparaît en fondu depuis le noir ; le swing démarre une fois qu'il est presque visible.
+      this.running.push(
+        this.animHost().nativeElement.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: FADE_IN_MS,
+          easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+          fill: 'backwards',
+        }),
+      );
+      this.timer = setTimeout(() => anim.play(), FADE_IN_MS * 0.6);
     });
     anim.addEventListener('enterFrame', (e) => {
       if (!zooming && flyLayer && e.currentTime >= ZOOM_START) {
